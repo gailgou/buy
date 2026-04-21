@@ -64,11 +64,55 @@ async function initDatabase() {
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
       status TEXT DEFAULT 'unpaid',
+      shipping_company TEXT,
+      tracking_number TEXT,
+      shipped_at DATETIME,
+      return_logistics_company TEXT,
+      return_tracking_number TEXT,
+      refund_reason TEXT,
+      refunded_at DATETIME,
+      delivered_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
   `);
+
+  const cols = await allQuery(`PRAGMA table_info(orders)`);
+  const colNames = cols.map(c => c.name);
+  
+  try {
+    if (!colNames.includes('shipping_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipping_company TEXT`);
+    }
+    if (!colNames.includes('tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN tracking_number TEXT`);
+    }
+    if (!colNames.includes('shipped_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipped_at DATETIME`);
+    }
+    if (!colNames.includes('return_logistics_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_logistics_company TEXT`);
+    }
+    if (!colNames.includes('return_tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_tracking_number TEXT`);
+    }
+    if (!colNames.includes('refund_reason')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refund_reason TEXT`);
+    }
+    if (!colNames.includes('refunded_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refunded_at DATETIME`);
+    }
+    if (!colNames.includes('delivered_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN delivered_at DATETIME`);
+    }
+    if (!colNames.includes('updated_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN updated_at DATETIME`);
+    }
+  } catch (err) {
+    console.log('检查表结构时出错:', err);
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (

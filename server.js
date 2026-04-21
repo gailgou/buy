@@ -259,17 +259,265 @@ app.delete('/api/products/:id', isAdmin, async (req, res) => {
 
 app.get('/api/orders', isAuthenticated, async (req, res) => {
     try {
-        const orders = await allQuery(`
-            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+        const { status } = req.query;
+        let sql = `
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price,
+                   u.username as user_name
             FROM orders o
             JOIN products p ON o.product_id = p.id
-            WHERE o.user_id = ?
-            ORDER BY o.created_at DESC
-        `, [req.session.userId]);
+            JOIN users u ON o.user_id = u.id
+        `;
+        let params = [];
 
+        if (req.session.isAdmin) {
+            if (status) {
+                sql += ' WHERE o.status = ?';
+                params = [status];
+            }
+        } else {
+            if (status) {
+                sql += ' WHERE o.user_id = ? AND o.status = ?';
+                params = [req.session.userId, status];
+            } else {
+                sql += ' WHERE o.user_id = ?';
+                params = [req.session.userId];
+            }
+        }
+        
+        sql += ' ORDER BY o.created_at DESC';
+
+        const orders = await allQuery(sql, params);
         res.json(orders);
     } catch (error) {
+        console.error('Get orders error:', error);
         res.status(500).json({ error: '获取订单列表失败' });
+    }
+});
+
+app.post('/api/orders/:id/ship', isAdmin, async (req, res) => {
+    const orderId = req.params.id;
+    const { shipping_company, tracking_number } = req.body;
+
+    if (!shipping_company || !tracking_number) {
+        return res.status(400).json({ error: '物流公司和物流单号是必填项' });
+    }
+
+    try {
+        const order = await getQuery(`
+            SELECT o.* FROM orders o WHERE o.id = ?
+        `, [orderId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (order.status !== 'paid') {
+            return res.status(400).json({ error: '只有已付款的订单才能发货' });
+        }
+
+        await runQuery(`
+            UPDATE orders 
+            SET status = 'shipped', 
+                shipping_company = ?, 
+                tracking_number = ?, 
+                shipped_at = datetime('now'),
+                updated_at = datetime('now')
+            WHERE id = ?
+        `, [shipping_company, tracking_number, orderId]);
+
+        res.json({ success: true, message: '发货成功' });
+    } catch (error) {
+        console.error('Ship order error:', error);
+        res.status(500).json({ error: '发货失败' });
+    }
+});
+
+app.post('/api/orders/:id/confirm-receive', isAuthenticated, async (req, res) => {
+    const orderId = req.params.id;
+
+    try {
+        const order = await getQuery(`
+            SELECT o.* FROM orders o WHERE o.id = ? AND o.user_id = ?
+        `, [orderId, req.session.userId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (order.status !== 'shipped') {
+            return res.status(400).json({ error: '只有已发货的订单才能确认收货' });
+        }
+
+        await runQuery(`
+            UPDATE orders 
+            SET status = 'delivered', 
+                delivered_at = datetime('now'),
+                updated_at = datetime('now')
+            WHERE id = ?
+        `, [orderId]);
+
+        res.json({ success: true, message: '确认收货成功' });
+    } catch (error) {
+        console.error('Confirm receive error:', error);
+        res.status(500).json({ error: '确认收货失败' });
+    }
+});
+
+app.post('/api/orders/:id/apply-refund', isAuthenticated, async (req, res) => {
+    const orderId = req.params.id;
+    const { refund_reason, return_logistics_company, return_tracking_number } = req.body;
+
+    try {
+        const order = await getQuery(`
+            SELECT o.*, p.stock as product_stock
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ? AND o.user_id = ?
+        `, [orderId, req.session.userId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        const validStatuses = ['paid', 'shipped'];
+        if (!validStatuses.includes(order.status)) {
+            return res.status(400).json({ error: '该订单状态不支持退款' });
+        }
+
+        if (order.status === 'shipped' && (!return_logistics_company || !return_tracking_number)) {
+            return res.status(400).json({ error: '已发货订单退款需要填写退货物流信息' });
+        }
+
+        if (order.status === 'paid') {
+            await runQuery('BEGIN TRANSACTION');
+            try {
+                await runQuery(`
+                    UPDATE orders 
+                    SET status = 'refunded', 
+                        refund_reason = ?,
+                        refunded_at = datetime('now'),
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                `, [refund_reason || '', orderId]);
+
+                await runQuery(`
+                    UPDATE products SET stock = stock + ? WHERE id = ?
+                `, [order.quantity, order.product_id]);
+
+                await runQuery(`
+                    UPDATE users SET balance = balance + ? WHERE id = ?
+                `, [order.total_price, req.session.userId]);
+
+                await runQuery('COMMIT');
+                res.json({ success: true, message: '退款成功，款项已退回账户', immediately_refunded: true });
+            } catch (error) {
+                await runQuery('ROLLBACK');
+                throw error;
+            }
+        } else {
+            await runQuery(`
+                UPDATE orders 
+                SET status = 'refunding', 
+                    refund_reason = ?,
+                    return_logistics_company = ?,
+                    return_tracking_number = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+            `, [refund_reason || '', return_logistics_company || null, return_tracking_number || null, orderId]);
+
+            res.json({ success: true, message: '已提交退款申请，等待审核', immediately_refunded: false });
+        }
+    } catch (error) {
+        console.error('Apply refund error:', error);
+        res.status(500).json({ error: '申请退款失败' });
+    }
+});
+
+app.post('/api/orders/:id/approve-refund', isAdmin, async (req, res) => {
+    const orderId = req.params.id;
+
+    try {
+        const order = await getQuery(`
+            SELECT o.*, p.stock as product_stock
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ?
+        `, [orderId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (order.status !== 'refunding') {
+            return res.status(400).json({ error: '该订单不在退款中状态' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            await runQuery(`
+                UPDATE orders 
+                SET status = 'refunded', 
+                    refunded_at = datetime('now'),
+                    updated_at = datetime('now')
+                WHERE id = ?
+            `, [orderId]);
+
+            await runQuery(`
+                UPDATE products SET stock = stock + ? WHERE id = ?
+            `, [order.quantity, order.product_id]);
+
+            await runQuery(`
+                UPDATE users SET balance = balance + ? WHERE id = ?
+            `, [order.total_price, order.user_id]);
+
+            await runQuery('COMMIT');
+
+            res.json({ success: true, message: '退款审核通过，已退款' });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Approve refund error:', error);
+        res.status(500).json({ error: '审核退款失败' });
+    }
+});
+
+app.post('/api/orders/:id/reject-refund', isAdmin, async (req, res) => {
+    const orderId = req.params.id;
+    const { reject_reason } = req.body;
+
+    try {
+        const order = await getQuery(`
+            SELECT o.* FROM orders o WHERE o.id = ?
+        `, [orderId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (order.status !== 'refunding') {
+            return res.status(400).json({ error: '该订单不在退款中状态' });
+        }
+
+        let previousStatus = 'paid';
+        if (order.shipped_at) {
+            previousStatus = 'shipped';
+        }
+
+        await runQuery(`
+            UPDATE orders 
+            SET status = ?, 
+                refund_reason = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `, [previousStatus, reject_reason || '退款申请被拒绝', orderId]);
+
+        res.json({ success: true, message: '已拒绝退款申请' });
+    } catch (error) {
+        console.error('Reject refund error:', error);
+        res.status(500).json({ error: '操作失败' });
     }
 });
 

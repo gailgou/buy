@@ -1009,6 +1009,214 @@ body {
     border-radius: 3px;
 }
 
+.status-shipped {
+    background: #cce5ff;
+    color: #004085;
+}
+
+.status-delivered {
+    background: #d4edda;
+    color: #155724;
+}
+
+.status-refunding {
+    background: #fff3cd;
+    color: #856404;
+}
+
+.status-refunded {
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.order-filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 25px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.filter-btn {
+    padding: 8px 20px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 25px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.filter-btn:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.filter-btn.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.admin-nav {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 25px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.admin-tab {
+    padding: 12px 30px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.admin-tab:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.admin-tab.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.admin-order-card {
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    align-items: stretch;
+}
+
+.admin-order-card .order-card-header,
+.admin-order-card .order-card-body,
+.admin-order-card .order-card-footer {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.order-card-header {
+    display: flex;
+    justify-content: space-between;
+    padding: 15px 20px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #e9ecef;
+    flex-shrink: 0;
+}
+
+.order-user {
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.order-time {
+    color: #7f8c8d;
+    font-size: 13px;
+}
+
+.order-card-body {
+    display: flex;
+    gap: 20px;
+    padding: 20px;
+    align-items: center;
+    flex: 1;
+}
+
+.order-card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px 20px;
+    border-top: 1px solid #e9ecef;
+    background: #fafafa;
+    flex-shrink: 0;
+}
+
+.logistics-info {
+    color: #667eea !important;
+    font-weight: 500;
+    padding: 5px 10px;
+    background: rgba(102, 126, 234, 0.1);
+    border-radius: 4px;
+    display: inline-block;
+}
+
+.refund-reason {
+    color: #e74c3c !important;
+    font-size: 12px;
+    padding: 5px 10px;
+    background: rgba(231, 76, 60, 0.1);
+    border-radius: 4px;
+    display: inline-block;
+}
+
+.form-group select {
+    padding: 12px 16px;
+    border: 2px solid #e9ecef;
+    border-radius: 10px;
+    font-size: 15px;
+    transition: border-color 0.3s;
+    background: white;
+    cursor: pointer;
+}
+
+.form-group select:focus {
+    outline: none;
+    border-color: #667eea;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.order-info-box {
+    background: #f8f9fa;
+    padding: 15px;
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.order-info-box p {
+    margin-bottom: 5px;
+    color: #555;
+}
+
+.order-info-box p:last-child {
+    margin-bottom: 0;
+}
+
+.reason-text {
+    color: #555;
+    line-height: 1.6;
+    padding: 12px;
+    background: #fff8e6;
+    border-radius: 8px;
+    border-left: 3px solid #ffc107;
+}
+
+.logistics-text {
+    color: #555;
+    line-height: 1.6;
+    padding: 12px;
+    background: #e8f4fd;
+    border-radius: 8px;
+    border-left: 3px solid #007bff;
+}
+
 @media (max-width: 768px) {
     .nav-container {
         flex-direction: column;

@@ -47,6 +47,15 @@
 
         <div id="orders-page" class="page" style="display: none;">
             <h2 class="page-title">我的订单</h2>
+            <div class="order-filter-tabs" id="user-order-filters">
+                <button class="filter-btn active" onclick="filterOrders('all', false)">全部</button>
+                <button class="filter-btn" onclick="filterOrders('unpaid', false)">待付款</button>
+                <button class="filter-btn" onclick="filterOrders('paid', false)">待发货</button>
+                <button class="filter-btn" onclick="filterOrders('shipped', false)">待收货</button>
+                <button class="filter-btn" onclick="filterOrders('delivered', false)">已完成</button>
+                <button class="filter-btn" onclick="filterOrders('refunding', false)">退款中</button>
+                <button class="filter-btn" onclick="filterOrders('refunded', false)">已退款</button>
+            </div>
             <div id="orders-container"></div>
         </div>
 
@@ -85,11 +94,32 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-nav">
+                <button class="admin-tab active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('orders')">订单管理</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            
+            <div id="admin-products-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            
+            <div id="admin-orders-section" style="display: none;">
+                <h2 class="page-title">订单管理</h2>
+                <div class="order-filter-tabs">
+                    <button class="filter-btn active" onclick="filterOrders('all', true)">全部</button>
+                    <button class="filter-btn" onclick="filterOrders('unpaid', true)">待付款</button>
+                    <button class="filter-btn" onclick="filterOrders('paid', true)">待发货</button>
+                    <button class="filter-btn" onclick="filterOrders('shipped', true)">已发货</button>
+                    <button class="filter-btn" onclick="filterOrders('delivered', true)">已完成</button>
+                    <button class="filter-btn" onclick="filterOrders('refunding', true)">待审核</button>
+                    <button class="filter-btn" onclick="filterOrders('refunded', true)">已退款</button>
+                </div>
+                <div id="admin-orders-container"></div>
+            </div>
         </div>
     </div>
 
@@ -304,6 +334,107 @@
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
             </form>
+        </div>
+    </div>
+
+    <div id="ship-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('ship')">&times;</span>
+            <h3>订单发货</h3>
+            <form id="ship-form" class="form">
+                <input type="hidden" id="ship-order-id">
+                <div class="form-group">
+                    <label>物流公司 *</label>
+                    <select id="shipping-company" required>
+                        <option value="">请选择物流公司</option>
+                        <option value="顺丰速运">顺丰速运</option>
+                        <option value="京东物流">京东物流</option>
+                        <option value="圆通速递">圆通速递</option>
+                        <option value="中通快递">中通快递</option>
+                        <option value="申通快递">申通快递</option>
+                        <option value="韵达速递">韵达速递</option>
+                        <option value="中国邮政">中国邮政</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>物流单号 *</label>
+                    <input type="text" id="tracking-number" required placeholder="请输入物流单号">
+                </div>
+                <div id="ship-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">确认发货</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="refund-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('refund')">&times;</span>
+            <h3>申请退款</h3>
+            <form id="refund-form" class="form">
+                <input type="hidden" id="refund-order-id">
+                <input type="hidden" id="refund-order-status">
+                <div class="form-group">
+                    <label>退款原因 *</label>
+                    <textarea id="refund-reason" rows="3" required placeholder="请描述退款原因"></textarea>
+                </div>
+                <div id="return-logistics-section" style="display: none;">
+                    <div class="notice" style="margin-bottom: 15px; padding: 10px; background: #fff3cd; border-radius: 4px; font-size: 13px;">
+                        ⚠️ 商品已发货，请先将商品寄回，并填写退货物流信息
+                    </div>
+                    <div class="form-group">
+                        <label>退货物流公司 *</label>
+                        <select id="return-logistics-company">
+                            <option value="">请选择物流公司</option>
+                            <option value="顺丰速运">顺丰速运</option>
+                            <option value="京东物流">京东物流</option>
+                            <option value="圆通速递">圆通速递</option>
+                            <option value="中通快递">中通快递</option>
+                            <option value="申通快递">申通快递</option>
+                            <option value="韵达速递">韵达速递</option>
+                            <option value="中国邮政">中国邮政</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>退货物流单号 *</label>
+                        <input type="text" id="return-tracking-number" placeholder="请输入退货物流单号">
+                    </div>
+                </div>
+                <div id="refund-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-danger btn-block">提交退款申请</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="refund-review-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('refund-review')">&times;</span>
+            <h3>退款审核</h3>
+            <div class="form">
+                <input type="hidden" id="review-order-id">
+                <div class="form-group">
+                    <label>订单信息</label>
+                    <div id="review-order-info" class="order-info-box"></div>
+                </div>
+                <div class="form-group">
+                    <label>退款原因</label>
+                    <p id="review-refund-reason" class="reason-text"></p>
+                </div>
+                <div id="review-return-logistics" style="display: none;">
+                    <div class="form-group">
+                        <label>退货物流</label>
+                        <p id="review-return-info" class="logistics-text"></p>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>拒绝原因 (仅拒绝时填写)</label>
+                    <textarea id="reject-reason" rows="2" placeholder="请输入拒绝原因"></textarea>
+                </div>
+                <div class="modal-actions">
+                    <button class="btn btn-secondary" onclick="hideModal('refund-review')">取消</button>
+                    <button class="btn btn-danger" onclick="rejectRefund()">拒绝</button>
+                    <button class="btn btn-primary" onclick="approveRefund()">同意退款</button>
+                </div>
+            </div>
         </div>
     </div>
 
