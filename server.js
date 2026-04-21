@@ -8,7 +8,7 @@ const fs = require('fs');
 const { runQuery, getQuery, allQuery } = require('./database');
 
 const app = express();
-const PORT = 3000;
+const PORT = 3001;
 
 const uploadDir = path.join(__dirname, 'public', 'uploads');
 if (!fs.existsSync(uploadDir)) {
@@ -555,7 +555,7 @@ app.post('/api/orders/:id/reject-refund', isSeller, async (req, res) => {
 });
 
 app.post('/api/orders/create', isAuthenticated, async (req, res) => {
-    const { product_id, quantity } = req.body;
+    const { product_id, quantity, coupon_id } = req.body;
     
     if (!product_id || !quantity || quantity <= 0) {
         return res.status(400).json({ error: '商品ID和数量是必填项' });
@@ -571,20 +571,56 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
-        const totalPrice = product.price * quantity;
+        let totalPrice = product.price * quantity;
+        let discountAmount = 0;
+        let validCouponId = null;
+
+        if (coupon_id) {
+            const userCoupon = await getQuery(`
+                SELECT uc.*, c.*
+                FROM user_coupons uc
+                JOIN coupons c ON uc.coupon_id = c.id
+                WHERE uc.id = ? AND uc.user_id = ? AND uc.status = 'unused'
+            `, [coupon_id, req.session.userId]);
+
+            if (userCoupon) {
+                const shopId = product.shop_id || 0;
+                if (userCoupon.shop_id === 0 || userCoupon.shop_id === shopId) {
+                    if (totalPrice >= (userCoupon.min_order_amount || 0)) {
+                        if (userCoupon.discount_type === 'fixed') {
+                            discountAmount = Math.min(userCoupon.discount_value, totalPrice);
+                        } else if (userCoupon.discount_type === 'percent') {
+                            discountAmount = totalPrice * (userCoupon.discount_value / 100);
+                            discountAmount = Math.min(discountAmount, totalPrice);
+                        }
+                        validCouponId = userCoupon.coupon_id;
+                    }
+                }
+            }
+        }
+
+        const finalPrice = Math.max(0, totalPrice - discountAmount);
 
         const result = await runQuery(`
-            INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-            VALUES (?, ?, ?, ?, 'unpaid')
-        `, [req.session.userId, product_id, quantity, totalPrice]);
+            INSERT INTO orders (user_id, product_id, quantity, total_price, shop_id, coupon_id, discount_amount, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'unpaid')
+        `, [req.session.userId, product_id, quantity, finalPrice, product.shop_id || 0, validCouponId, discountAmount]);
 
-        const order = await getQuery('SELECT * FROM orders WHERE id = ?', [result.lastID]);
+        const order = await getQuery(`
+            SELECT o.*, s.name as shop_name
+            FROM orders o
+            LEFT JOIN shops s ON o.shop_id = s.id
+            WHERE o.id = ?
+        `, [result.lastID]);
 
         res.json({ 
             success: true, 
-            order: order
+            order: order,
+            original_price: totalPrice,
+            discount_amount: discountAmount
         });
     } catch (error) {
+        console.error('Create order error:', error);
         res.status(500).json({ error: '创建订单失败' });
     }
 });
@@ -594,9 +630,11 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
     
     try {
         const order = await getQuery(`
-            SELECT o.*, p.stock as product_stock
+            SELECT o.*, p.stock as product_stock, c.id as coupon_id
             FROM orders o
             JOIN products p ON o.product_id = p.id
+            LEFT JOIN user_coupons uc ON o.coupon_id = uc.coupon_id AND uc.user_id = o.user_id AND uc.status = 'unused'
+            LEFT JOIN coupons c ON o.coupon_id = c.id
             WHERE o.id = ? AND o.user_id = ?
         `, [orderId, req.session.userId]);
 
@@ -627,7 +665,15 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
         try {
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
-            await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
+            await runQuery(`UPDATE orders SET status = ?, paid_at = datetime('now') WHERE id = ?`, ['paid', orderId]);
+
+            if (order.coupon_id) {
+                await runQuery(`
+                    UPDATE user_coupons 
+                    SET status = 'used', used_at = datetime('now'), order_id = ?
+                    WHERE user_id = ? AND coupon_id = ? AND status = 'unused'
+                `, [orderId, req.session.userId, order.coupon_id]);
+            }
 
             await runQuery('COMMIT');
 
@@ -642,6 +688,7 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             throw error;
         }
     } catch (error) {
+        console.error('Pay order error:', error);
         res.status(500).json({ error: '付款失败' });
     }
 });
@@ -891,7 +938,7 @@ app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
 });
 
 app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
-    const { item_ids } = req.body;
+    const { item_ids, coupon_id } = req.body;
 
     if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
         return res.status(400).json({ error: '请选择要结算的商品' });
@@ -899,7 +946,7 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
     try {
         const cartItems = await allQuery(`
-            SELECT c.*, p.name, p.image, p.price, p.stock
+            SELECT c.*, p.name, p.image, p.price, p.stock, p.shop_id
             FROM cart c
             JOIN products p ON c.product_id = p.id
             WHERE c.id IN (${item_ids.map(() => '?').join(',')}) AND c.user_id = ?
@@ -937,7 +984,8 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
                 product_image: item.image,
                 product_price: item.price,
                 quantity: item.quantity,
-                total_price: itemTotal
+                total_price: itemTotal,
+                shop_id: item.shop_id
             });
         }
 
@@ -957,9 +1005,9 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             for (const item of cartItems) {
                 const itemTotal = item.price * item.quantity;
                 const result = await runQuery(`
-                    INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                    VALUES (?, ?, ?, ?, 'paid')
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
+                    INSERT INTO orders (user_id, product_id, quantity, total_price, status, shop_id)
+                    VALUES (?, ?, ?, ?, 'paid', ?)
+                `, [req.session.userId, item.product_id, item.quantity, itemTotal, item.shop_id || 0]);
                 orderIds.push(result.lastID);
 
                 await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
@@ -1665,318 +1713,6 @@ app.get('/api/shops/:id', async (req, res) => {
     } catch (error) {
         console.error('Get shop error:', error);
         res.status(500).json({ error: '获取店铺信息失败' });
-    }
-});
-
-app.get('/api/products', async (req, res) => {
-    try {
-        const products = await allQuery(`
-            SELECT p.*, s.name as shop_name, s.id as shop_id
-            FROM products p
-            LEFT JOIN shops s ON p.shop_id = s.id
-            ORDER BY p.created_at DESC
-        `);
-        res.json(products);
-    } catch (error) {
-        console.error('Get products error:', error);
-        res.status(500).json({ error: '获取商品列表失败' });
-    }
-});
-
-app.get('/api/products/:id', async (req, res) => {
-    try {
-        const product = await getQuery(`
-            SELECT p.*, s.name as shop_name, s.id as shop_id
-            FROM products p
-            LEFT JOIN shops s ON p.shop_id = s.id
-            WHERE p.id = ?
-        `, [req.params.id]);
-        if (product) {
-            res.json(product);
-        } else {
-            res.status(404).json({ error: '商品不存在' });
-        }
-    } catch (error) {
-        console.error('Get product error:', error);
-        res.status(500).json({ error: '获取商品详情失败' });
-    }
-});
-
-app.get('/api/orders', isAuthenticated, async (req, res) => {
-    try {
-        const { status } = req.query;
-        let sql = `
-            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price,
-                   u.username as user_name, s.name as shop_name
-            FROM orders o
-            JOIN products p ON o.product_id = p.id
-            JOIN users u ON o.user_id = u.id
-            LEFT JOIN shops s ON o.shop_id = s.id
-        `;
-        let params = [];
-
-        if (req.session.isAdmin) {
-            if (status) {
-                sql += ' WHERE o.status = ?';
-                params = [status];
-            }
-        } else {
-            if (status) {
-                sql += ' WHERE o.user_id = ? AND o.status = ?';
-                params = [req.session.userId, status];
-            } else {
-                sql += ' WHERE o.user_id = ?';
-                params = [req.session.userId];
-            }
-        }
-        
-        sql += ' ORDER BY o.created_at DESC';
-
-        const orders = await allQuery(sql, params);
-        res.json(orders);
-    } catch (error) {
-        console.error('Get orders error:', error);
-        res.status(500).json({ error: '获取订单列表失败' });
-    }
-});
-
-app.post('/api/orders/create', isAuthenticated, async (req, res) => {
-    const { product_id, quantity, coupon_id } = req.body;
-    
-    if (!product_id || !quantity || quantity <= 0) {
-        return res.status(400).json({ error: '商品ID和数量是必填项' });
-    }
-
-    try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [product_id]);
-        if (!product) {
-            return res.status(404).json({ error: '商品不存在' });
-        }
-
-        if (product.stock < quantity) {
-            return res.status(400).json({ error: '库存不足' });
-        }
-
-        let totalPrice = product.price * quantity;
-        let discountAmount = 0;
-        let validCouponId = null;
-
-        if (coupon_id) {
-            const userCoupon = await getQuery(`
-                SELECT uc.*, c.*
-                FROM user_coupons uc
-                JOIN coupons c ON uc.coupon_id = c.id
-                WHERE uc.id = ? AND uc.user_id = ? AND uc.status = 'unused'
-            `, [coupon_id, req.session.userId]);
-
-            if (userCoupon) {
-                const shopId = product.shop_id || 0;
-                if (userCoupon.shop_id === 0 || userCoupon.shop_id === shopId) {
-                    if (totalPrice >= (userCoupon.min_order_amount || 0)) {
-                        if (userCoupon.discount_type === 'fixed') {
-                            discountAmount = Math.min(userCoupon.discount_value, totalPrice);
-                        } else if (userCoupon.discount_type === 'percent') {
-                            discountAmount = totalPrice * (userCoupon.discount_value / 100);
-                            discountAmount = Math.min(discountAmount, totalPrice);
-                        }
-                        validCouponId = userCoupon.coupon_id;
-                    }
-                }
-            }
-        }
-
-        const finalPrice = Math.max(0, totalPrice - discountAmount);
-
-        const result = await runQuery(`
-            INSERT INTO orders (user_id, product_id, quantity, total_price, shop_id, coupon_id, discount_amount, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'unpaid')
-        `, [req.session.userId, product_id, quantity, finalPrice, product.shop_id || 0, validCouponId, discountAmount]);
-
-        const order = await getQuery(`
-            SELECT o.*, s.name as shop_name
-            FROM orders o
-            LEFT JOIN shops s ON o.shop_id = s.id
-            WHERE o.id = ?
-        `, [result.lastID]);
-
-        res.json({ 
-            success: true, 
-            order: order,
-            original_price: totalPrice,
-            discount_amount: discountAmount
-        });
-    } catch (error) {
-        console.error('Create order error:', error);
-        res.status(500).json({ error: '创建订单失败' });
-    }
-});
-
-app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
-    const orderId = req.params.id;
-    
-    try {
-        const order = await getQuery(`
-            SELECT o.*, p.stock as product_stock, c.id as coupon_id
-            FROM orders o
-            JOIN products p ON o.product_id = p.id
-            LEFT JOIN user_coupons uc ON o.coupon_id = uc.coupon_id AND uc.user_id = o.user_id AND uc.status = 'unused'
-            LEFT JOIN coupons c ON o.coupon_id = c.id
-            WHERE o.id = ? AND o.user_id = ?
-        `, [orderId, req.session.userId]);
-
-        if (!order) {
-            return res.status(404).json({ error: '订单不存在' });
-        }
-
-        if (order.status === 'paid') {
-            return res.status(400).json({ error: '订单已付款' });
-        }
-
-        if (order.product_stock < order.quantity) {
-            return res.status(400).json({ error: '库存不足' });
-        }
-
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-
-        if (user.balance < order.total_price) {
-            return res.status(400).json({ 
-                error: '余额不足',
-                required: order.total_price,
-                current: user.balance
-            });
-        }
-
-        await runQuery('BEGIN TRANSACTION');
-
-        try {
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
-            await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
-            await runQuery(`UPDATE orders SET status = ?, paid_at = datetime('now') WHERE id = ?`, ['paid', orderId]);
-
-            if (order.coupon_id) {
-                await runQuery(`
-                    UPDATE user_coupons 
-                    SET status = 'used', used_at = datetime('now'), order_id = ?
-                    WHERE user_id = ? AND coupon_id = ? AND status = 'unused'
-                `, [orderId, req.session.userId, order.coupon_id]);
-            }
-
-            await runQuery('COMMIT');
-
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
-            res.json({ 
-                success: true, 
-                order_id: orderId,
-                new_balance: updatedUser.balance
-            });
-        } catch (error) {
-            await runQuery('ROLLBACK');
-            throw error;
-        }
-    } catch (error) {
-        console.error('Pay order error:', error);
-        res.status(500).json({ error: '付款失败' });
-    }
-});
-
-app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
-    const { item_ids, coupon_id } = req.body;
-
-    if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
-        return res.status(400).json({ error: '请选择要结算的商品' });
-    }
-
-    try {
-        const cartItems = await allQuery(`
-            SELECT c.*, p.name, p.image, p.price, p.stock, p.shop_id
-            FROM cart c
-            JOIN products p ON c.product_id = p.id
-            WHERE c.id IN (${item_ids.map(() => '?').join(',')}) AND c.user_id = ?
-        `, [...item_ids, req.session.userId]);
-
-        if (cartItems.length === 0) {
-            return res.status(404).json({ error: '购物车项不存在' });
-        }
-
-        const outOfStockItems = cartItems.filter(item => item.stock <= 0);
-        if (outOfStockItems.length > 0) {
-            return res.status(400).json({ 
-                error: '部分商品已无库存', 
-                items: outOfStockItems.map(i => i.name) 
-            });
-        }
-
-        const insufficientStock = cartItems.filter(item => item.quantity > item.stock);
-        if (insufficientStock.length > 0) {
-            return res.status(400).json({ 
-                error: '部分商品库存不足', 
-                items: insufficientStock.map(i => `${i.name} (当前库存: ${i.stock})`) 
-            });
-        }
-
-        let totalPrice = 0;
-        const orderDetails = [];
-
-        for (const item of cartItems) {
-            const itemTotal = item.price * item.quantity;
-            totalPrice += itemTotal;
-            orderDetails.push({
-                product_id: item.product_id,
-                product_name: item.name,
-                product_image: item.image,
-                product_price: item.price,
-                quantity: item.quantity,
-                total_price: itemTotal,
-                shop_id: item.shop_id
-            });
-        }
-
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user.balance < totalPrice) {
-            return res.status(400).json({ 
-                error: '余额不足',
-                required: totalPrice,
-                current: user.balance
-            });
-        }
-
-        await runQuery('BEGIN TRANSACTION');
-
-        try {
-            const orderIds = [];
-            for (const item of cartItems) {
-                const itemTotal = item.price * item.quantity;
-                const result = await runQuery(`
-                    INSERT INTO orders (user_id, product_id, quantity, total_price, status, shop_id)
-                    VALUES (?, ?, ?, ?, 'paid', ?)
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal, item.shop_id || 0]);
-                orderIds.push(result.lastID);
-
-                await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
-            }
-
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
-
-            const placeholders = item_ids.map(() => '?').join(',');
-            await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
-
-            await runQuery('COMMIT');
-
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
-            res.json({ 
-                success: true, 
-                order_ids: orderIds,
-                total_price: totalPrice,
-                new_balance: updatedUser.balance,
-                details: orderDetails
-            });
-        } catch (error) {
-            await runQuery('ROLLBACK');
-            throw error;
-        }
-    } catch (error) {
-        console.error('Cart checkout error:', error);
-        res.status(500).json({ error: error.message || '结算失败' });
     }
 });
 
