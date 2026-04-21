@@ -1096,6 +1096,14 @@ body {
     flex-direction: column;
     padding: 0;
     overflow: hidden;
+    align-items: stretch;
+}
+
+.admin-order-card .order-card-header,
+.admin-order-card .order-card-body,
+.admin-order-card .order-card-footer {
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .order-card-header {
@@ -1104,6 +1112,7 @@ body {
     padding: 15px 20px;
     background: #f8f9fa;
     border-bottom: 1px solid #e9ecef;
+    flex-shrink: 0;
 }
 
 .order-user {
@@ -1121,6 +1130,7 @@ body {
     gap: 20px;
     padding: 20px;
     align-items: center;
+    flex: 1;
 }
 
 .order-card-footer {
@@ -1130,6 +1140,7 @@ body {
     padding: 15px 20px;
     border-top: 1px solid #e9ecef;
     background: #fafafa;
+    flex-shrink: 0;
 }
 
 .logistics-info {
