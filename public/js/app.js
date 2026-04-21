@@ -1465,45 +1465,6 @@ async function payCartCheckout() {
     }
 }
 
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
-}
-
 async function quickAddToCart(productId) {
     const result = await addToCart(productId, 1);
     
@@ -2399,12 +2360,16 @@ function renderProducts(products, containerId, isAdmin) {
         return;
     }
     
-    container.innerHTML = products.map(product => `
+    container.innerHTML = products.map(product => {
+        const isOfficial = product.is_official === 1 || product.shop_id === 0;
+        const officialTag = isOfficial ? '<span class="official-tag">【官方】</span>' : '';
+        
+        return `
         <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
             <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
                  alt="${product.name}" class="product-image">
             <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
+                <h4 class="product-name">${officialTag}${product.name}</h4>
                 ${product.shop_name && !isAdmin ? `
                     <p class="product-shop" onclick="event.stopPropagation(); viewShop(${product.shop_id})">
                         🏪 ${product.shop_name}
@@ -2427,7 +2392,7 @@ function renderProducts(products, containerId, isAdmin) {
                 `}
             </div>
         </div>
-    `).join('');
+    `}).join('');
 }
 
 function renderOrders(orders) {

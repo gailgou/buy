@@ -145,6 +145,16 @@ body {
     margin-bottom: 8px;
 }
 
+.official-tag {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin-right: 6px;
+}
+
 .product-price {
     font-size: 24px;
     font-weight: 700;

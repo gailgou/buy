@@ -247,9 +247,15 @@ async function initDatabase() {
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
     await runQuery(`
-      INSERT INTO users (username, password, balance, is_admin)
-      VALUES (?, ?, ?, ?)
-    `, ['admin', hashedPassword, 0, 1]);
+      INSERT INTO users (username, password, balance, is_admin, is_seller, shop_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, ['admin', hashedPassword, 0, 1, 1, 0]);
+  } else {
+    if (!adminCheck.is_seller || adminCheck.shop_id !== 0) {
+      await runQuery(`
+        UPDATE users SET is_seller = 1, shop_id = 0 WHERE username = ?
+      `, ['admin']);
+    }
   }
 
   const sampleProducts = await getQuery('SELECT COUNT(*) as count FROM products');

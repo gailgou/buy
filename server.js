@@ -75,7 +75,7 @@ async function isSeller(req, res, next) {
     
     try {
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user && user.is_seller === 1 && user.shop_id) {
+        if (user && user.is_seller === 1 && user.shop_id !== null) {
             req.session.shopId = user.shop_id;
             req.shopId = user.shop_id;
             return next();
@@ -184,7 +184,15 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
 
 app.get('/api/products', async (req, res) => {
     try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+        const products = await allQuery(`
+            SELECT p.*, 
+                   s.name as shop_name, 
+                   s.id as shop_id,
+                   CASE WHEN s.id = 0 THEN 1 ELSE 0 END as is_official
+            FROM products p
+            LEFT JOIN shops s ON p.shop_id = s.id
+            ORDER BY s.id = 0 DESC, p.created_at DESC
+        `);
         res.json(products);
     } catch (error) {
         res.status(500).json({ error: '获取商品列表失败' });
@@ -193,7 +201,15 @@ app.get('/api/products', async (req, res) => {
 
 app.get('/api/products/:id', async (req, res) => {
     try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const product = await getQuery(`
+            SELECT p.*, 
+                   s.name as shop_name, 
+                   s.id as shop_id,
+                   CASE WHEN s.id = 0 THEN 1 ELSE 0 END as is_official
+            FROM products p
+            LEFT JOIN shops s ON p.shop_id = s.id
+            WHERE p.id = ?
+        `, [req.params.id]);
         if (product) {
             res.json(product);
         } else {
@@ -212,15 +228,18 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
     }
 
     try {
+        const user = await getQuery('SELECT shop_id FROM users WHERE id = ?', [req.session.userId]);
+        const shopId = user && user.shop_id !== null ? user.shop_id : 0;
+        
         let imagePath = image_url || '';
         if (req.file) {
             imagePath = `/uploads/${req.file.filename}`;
         }
 
         const result = await runQuery(`
-            INSERT INTO products (name, image, stock, price, description)
-            VALUES (?, ?, ?, ?, ?)
-        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '']);
+            INSERT INTO products (name, image, stock, price, description, shop_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '', shopId]);
 
         res.json({ success: true, product_id: result.lastID });
     } catch (error) {
@@ -281,19 +300,25 @@ app.delete('/api/products/:id', isAdmin, async (req, res) => {
 app.get('/api/orders', isAuthenticated, async (req, res) => {
     try {
         const { status } = req.query;
+        const user = await getQuery('SELECT shop_id, is_seller FROM users WHERE id = ?', [req.session.userId]);
+        const isSeller = user && user.is_seller === 1 && user.shop_id !== null;
+        
         let sql = `
             SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price,
-                   u.username as user_name
+                   u.username as user_name, s.name as shop_name
             FROM orders o
             JOIN products p ON o.product_id = p.id
             JOIN users u ON o.user_id = u.id
+            LEFT JOIN shops s ON o.shop_id = s.id
         `;
         let params = [];
 
-        if (req.session.isAdmin) {
+        if (isSeller) {
+            sql += ' WHERE o.shop_id = ?';
+            params = [user.shop_id];
             if (status) {
-                sql += ' WHERE o.status = ?';
-                params = [status];
+                sql += ' AND o.status = ?';
+                params.push(status);
             }
         } else {
             if (status) {
@@ -315,7 +340,7 @@ app.get('/api/orders', isAuthenticated, async (req, res) => {
     }
 });
 
-app.post('/api/orders/:id/ship', isAdmin, async (req, res) => {
+app.post('/api/orders/:id/ship', isSeller, async (req, res) => {
     const orderId = req.params.id;
     const { shipping_company, tracking_number } = req.body;
 
@@ -325,8 +350,8 @@ app.post('/api/orders/:id/ship', isAdmin, async (req, res) => {
 
     try {
         const order = await getQuery(`
-            SELECT o.* FROM orders o WHERE o.id = ?
-        `, [orderId]);
+            SELECT o.* FROM orders o WHERE o.id = ? AND o.shop_id = ?
+        `, [orderId, req.shopId]);
 
         if (!order) {
             return res.status(404).json({ error: '订单不存在' });
@@ -343,8 +368,8 @@ app.post('/api/orders/:id/ship', isAdmin, async (req, res) => {
                 tracking_number = ?, 
                 shipped_at = datetime('now'),
                 updated_at = datetime('now')
-            WHERE id = ?
-        `, [shipping_company, tracking_number, orderId]);
+            WHERE id = ? AND shop_id = ?
+        `, [shipping_company, tracking_number, orderId, req.shopId]);
 
         res.json({ success: true, message: '发货成功' });
     } catch (error) {
@@ -454,7 +479,7 @@ app.post('/api/orders/:id/apply-refund', isAuthenticated, async (req, res) => {
     }
 });
 
-app.post('/api/orders/:id/approve-refund', isAdmin, async (req, res) => {
+app.post('/api/orders/:id/approve-refund', isSeller, async (req, res) => {
     const orderId = req.params.id;
 
     try {
@@ -462,8 +487,8 @@ app.post('/api/orders/:id/approve-refund', isAdmin, async (req, res) => {
             SELECT o.*, p.stock as product_stock
             FROM orders o
             JOIN products p ON o.product_id = p.id
-            WHERE o.id = ?
-        `, [orderId]);
+            WHERE o.id = ? AND o.shop_id = ?
+        `, [orderId, req.shopId]);
 
         if (!order) {
             return res.status(404).json({ error: '订单不存在' });
@@ -481,8 +506,8 @@ app.post('/api/orders/:id/approve-refund', isAdmin, async (req, res) => {
                 SET status = 'refunded', 
                     refunded_at = datetime('now'),
                     updated_at = datetime('now')
-                WHERE id = ?
-            `, [orderId]);
+                WHERE id = ? AND shop_id = ?
+            `, [orderId, req.shopId]);
 
             await runQuery(`
                 UPDATE products SET stock = stock + ? WHERE id = ?
@@ -505,14 +530,14 @@ app.post('/api/orders/:id/approve-refund', isAdmin, async (req, res) => {
     }
 });
 
-app.post('/api/orders/:id/reject-refund', isAdmin, async (req, res) => {
+app.post('/api/orders/:id/reject-refund', isSeller, async (req, res) => {
     const orderId = req.params.id;
     const { reject_reason } = req.body;
 
     try {
         const order = await getQuery(`
-            SELECT o.* FROM orders o WHERE o.id = ?
-        `, [orderId]);
+            SELECT o.* FROM orders o WHERE o.id = ? AND o.shop_id = ?
+        `, [orderId, req.shopId]);
 
         if (!order) {
             return res.status(404).json({ error: '订单不存在' });
@@ -532,8 +557,8 @@ app.post('/api/orders/:id/reject-refund', isAdmin, async (req, res) => {
             SET status = ?, 
                 refund_reason = ?,
                 updated_at = datetime('now')
-            WHERE id = ?
-        `, [previousStatus, reject_reason || '退款申请被拒绝', orderId]);
+            WHERE id = ? AND shop_id = ?
+        `, [previousStatus, reject_reason || '退款申请被拒绝', orderId, req.shopId]);
 
         res.json({ success: true, message: '已拒绝退款申请' });
     } catch (error) {
