@@ -369,7 +369,10 @@ app.post('/api/orders/:id/apply-refund', isAuthenticated, async (req, res) => {
 
     try {
         const order = await getQuery(`
-            SELECT o.* FROM orders o WHERE o.id = ? AND o.user_id = ?
+            SELECT o.*, p.stock as product_stock
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ? AND o.user_id = ?
         `, [orderId, req.session.userId]);
 
         if (!order) {
@@ -385,17 +388,45 @@ app.post('/api/orders/:id/apply-refund', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '已发货订单退款需要填写退货物流信息' });
         }
 
-        await runQuery(`
-            UPDATE orders 
-            SET status = 'refunding', 
-                refund_reason = ?,
-                return_logistics_company = ?,
-                return_tracking_number = ?,
-                updated_at = datetime('now')
-            WHERE id = ?
-        `, [refund_reason || '', return_logistics_company || null, return_tracking_number || null, orderId]);
+        if (order.status === 'paid') {
+            await runQuery('BEGIN TRANSACTION');
+            try {
+                await runQuery(`
+                    UPDATE orders 
+                    SET status = 'refunded', 
+                        refund_reason = ?,
+                        refunded_at = datetime('now'),
+                        updated_at = datetime('now')
+                    WHERE id = ?
+                `, [refund_reason || '', orderId]);
 
-        res.json({ success: true, message: '已提交退款申请，等待审核' });
+                await runQuery(`
+                    UPDATE products SET stock = stock + ? WHERE id = ?
+                `, [order.quantity, order.product_id]);
+
+                await runQuery(`
+                    UPDATE users SET balance = balance + ? WHERE id = ?
+                `, [order.total_price, req.session.userId]);
+
+                await runQuery('COMMIT');
+                res.json({ success: true, message: '退款成功，款项已退回账户', immediately_refunded: true });
+            } catch (error) {
+                await runQuery('ROLLBACK');
+                throw error;
+            }
+        } else {
+            await runQuery(`
+                UPDATE orders 
+                SET status = 'refunding', 
+                    refund_reason = ?,
+                    return_logistics_company = ?,
+                    return_tracking_number = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+            `, [refund_reason || '', return_logistics_company || null, return_tracking_number || null, orderId]);
+
+            res.json({ success: true, message: '已提交退款申请，等待审核', immediately_refunded: false });
+        }
     } catch (error) {
         console.error('Apply refund error:', error);
         res.status(500).json({ error: '申请退款失败' });

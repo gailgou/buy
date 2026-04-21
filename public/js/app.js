@@ -180,7 +180,7 @@ async function handleShipOrder(e) {
         
         if (response.ok) {
             hideModal('ship');
-            loadAdminOrders();
+            loadAdminOrders(currentAdminOrderFilter);
             showToast('发货成功！');
         } else {
             showError('ship-error', data.error);
@@ -234,7 +234,7 @@ async function approveRefund() {
         
         if (response.ok) {
             hideModal('refund-review');
-            loadAdminOrders();
+            loadAdminOrders(currentAdminOrderFilter);
             showToast('退款已通过，款项已退回用户账户');
         } else {
             showToast(data.error || '操作失败');
@@ -264,7 +264,7 @@ async function rejectRefund() {
         
         if (response.ok) {
             hideModal('refund-review');
-            loadAdminOrders();
+            loadAdminOrders(currentAdminOrderFilter);
             showToast('已拒绝退款申请');
         } else {
             showToast(data.error || '操作失败');
@@ -275,9 +275,14 @@ async function rejectRefund() {
 }
 
 let currentOrderFilter = 'all';
+let currentAdminOrderFilter = 'all';
 
 function filterOrders(status, isAdmin) {
-    currentOrderFilter = status;
+    if (isAdmin) {
+        currentAdminOrderFilter = status;
+    } else {
+        currentOrderFilter = status;
+    }
     
     const container = isAdmin ? document.getElementById('admin-orders-section') : document.getElementById('user-order-filters');
     const buttons = container.querySelectorAll('.filter-btn');
@@ -323,6 +328,17 @@ function renderOrders(orders) {
         const orderActions = getUserOrderActions(order);
         const logisticsInfo = getLogisticsInfo(order);
         
+        let reasonDisplay = '';
+        if (order.refund_reason) {
+            if (order.status === 'refunding') {
+                reasonDisplay = `<p class="refund-reason">退款申请中: ${order.refund_reason}</p>`;
+            } else if (order.status === 'paid' || order.status === 'shipped') {
+                reasonDisplay = `<p class="refund-reason" style="background: rgba(231, 76, 60, 0.1); color: #e74c3c; border-left-color: #e74c3c;">退款被拒绝: ${order.refund_reason}</p>`;
+            } else if (order.status === 'refunded') {
+                reasonDisplay = `<p class="refund-reason" style="background: rgba(46, 204, 113, 0.1); color: #27ae60; border-left-color: #27ae60;">已退款: ${order.refund_reason}</p>`;
+            }
+        }
+        
         return `
         <div class="order-card">
             <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
@@ -333,7 +349,7 @@ function renderOrders(orders) {
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
                 ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
-                ${order.refund_reason && order.status === 'refunding' ? `<p class="refund-reason">退款原因: ${order.refund_reason}</p>` : ''}
+                ${reasonDisplay}
             </div>
             <span class="order-status ${getStatusClass(order.status)}">${getStatusText(order.status)}</span>
             <span class="order-total">¥${order.total_price.toFixed(2)}</span>
@@ -435,6 +451,13 @@ async function handleApplyRefund(e) {
         if (response.ok) {
             hideModal('refund');
             loadOrders(currentOrderFilter);
+            if (data.immediately_refunded) {
+                const userResponse = await fetch('/api/user');
+                if (userResponse.ok) {
+                    const user = await userResponse.json();
+                    setLoggedInUser(user);
+                }
+            }
             showToast(data.message || '退款申请已提交，等待审核');
         } else {
             showError('refund-error', data.error);
