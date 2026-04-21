@@ -1842,8 +1842,10 @@ function renderSellerCoupons(coupons) {
                 <p>最低消费: ¥${coupon.min_order_amount || 0}</p>
                 <p>已使用: ${coupon.used_quantity}/${coupon.total_quantity || '不限'}</p>
                 <p>状态: ${coupon.status === 'active' ? '有效' : '已停用'}</p>
+                <p>编码: ${coupon.code}</p>
             </div>
             <div class="coupon-actions">
+                <button class="btn btn-primary" onclick="openSellerIssueCouponModal(${coupon.id})">发放</button>
                 <button class="btn btn-secondary" onclick="toggleCouponStatus(${coupon.id}, '${coupon.status}')">
                     ${coupon.status === 'active' ? '停用' : '启用'}
                 </button>
@@ -1851,6 +1853,12 @@ function renderSellerCoupons(coupons) {
             </div>
         </div>
     `).join('');
+}
+
+function openSellerIssueCouponModal(couponId) {
+    const select = document.getElementById('issue-coupon-id');
+    select.innerHTML = `<option value="${couponId}" selected>已选择</option>`;
+    showModal('issue-coupon');
 }
 
 function previewSellerImage(input) {

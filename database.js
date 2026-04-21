@@ -94,6 +94,7 @@ async function initDatabase() {
       status TEXT DEFAULT 'unpaid',
       shipping_company TEXT,
       tracking_number TEXT,
+      paid_at DATETIME,
       shipped_at DATETIME,
       return_logistics_company TEXT,
       return_tracking_number TEXT,
@@ -102,6 +103,9 @@ async function initDatabase() {
       delivered_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      shop_id INTEGER DEFAULT 0,
+      coupon_id INTEGER,
+      discount_amount REAL DEFAULT 0,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
@@ -116,6 +120,9 @@ async function initDatabase() {
     }
     if (!colNames.includes('tracking_number')) {
       await runQuery(`ALTER TABLE orders ADD COLUMN tracking_number TEXT`);
+    }
+    if (!colNames.includes('paid_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN paid_at DATETIME`);
     }
     if (!colNames.includes('shipped_at')) {
       await runQuery(`ALTER TABLE orders ADD COLUMN shipped_at DATETIME`);
