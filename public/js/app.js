@@ -191,6 +191,7 @@ async function handleShipOrder(e) {
 }
 
 function openRefundReviewModal(orderId) {
+    window.currentRefundReviewType = 'admin';
     fetch('/api/orders')
         .then(response => response.json())
         .then(orders => {
@@ -224,8 +225,13 @@ function openRefundReviewModal(orderId) {
 async function approveRefund() {
     const orderId = document.getElementById('review-order-id').value;
     
+    const isSeller = window.currentRefundReviewType === 'seller';
+    const apiUrl = isSeller 
+        ? `/api/seller/orders/${orderId}/approve-refund`
+        : `/api/orders/${orderId}/approve-refund`;
+    
     try {
-        const response = await fetch(`/api/orders/${orderId}/approve-refund`, {
+        const response = await fetch(apiUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' }
         });
@@ -234,7 +240,11 @@ async function approveRefund() {
         
         if (response.ok) {
             hideModal('refund-review');
-            loadAdminOrders(currentAdminOrderFilter);
+            if (isSeller) {
+                loadSellerOrders(currentSellerOrderFilter);
+            } else {
+                loadAdminOrders(currentAdminOrderFilter);
+            }
             showToast('退款已通过，款项已退回用户账户');
         } else {
             showToast(data.error || '操作失败');
@@ -253,8 +263,13 @@ async function rejectRefund() {
         return;
     }
     
+    const isSeller = window.currentRefundReviewType === 'seller';
+    const apiUrl = isSeller 
+        ? `/api/seller/orders/${orderId}/reject-refund`
+        : `/api/orders/${orderId}/reject-refund`;
+    
     try {
-        const response = await fetch(`/api/orders/${orderId}/reject-refund`, {
+        const response = await fetch(apiUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ reject_reason: rejectReason })
@@ -264,7 +279,11 @@ async function rejectRefund() {
         
         if (response.ok) {
             hideModal('refund-review');
-            loadAdminOrders(currentAdminOrderFilter);
+            if (isSeller) {
+                loadSellerOrders(currentSellerOrderFilter);
+            } else {
+                loadAdminOrders(currentAdminOrderFilter);
+            }
             showToast('已拒绝退款申请');
         } else {
             showToast(data.error || '操作失败');
@@ -1446,45 +1465,6 @@ async function payCartCheckout() {
     }
 }
 
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
-}
-
 async function quickAddToCart(productId) {
     const result = await addToCart(productId, 1);
     
@@ -1510,5 +1490,961 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'seller') {
+        loadSellerProducts();
+    } else if (page === 'coupons') {
+        loadUserCoupons('unused');
     }
 }
+
+function setLoggedInUser(user) {
+    currentUser = user;
+    document.getElementById('user-menu').style.display = 'none';
+    document.getElementById('logged-in-menu').style.display = 'flex';
+    document.getElementById('guest-notice').style.display = 'none';
+    document.getElementById('username-display').textContent = user.username;
+    document.getElementById('balance-display').textContent = user.balance.toFixed(2);
+    
+    if (user.is_admin) {
+        document.getElementById('admin-btn').style.display = 'inline-block';
+    } else {
+        document.getElementById('admin-btn').style.display = 'none';
+    }
+    
+    if (user.is_seller) {
+        document.getElementById('seller-btn').style.display = 'inline-block';
+        document.getElementById('apply-seller-btn').style.display = 'none';
+    } else {
+        document.getElementById('seller-btn').style.display = 'none';
+        document.getElementById('apply-seller-btn').style.display = 'inline-block';
+    }
+}
+
+function setupEventListeners() {
+    document.getElementById('login-form').addEventListener('submit', handleLogin);
+    document.getElementById('register-form').addEventListener('submit', handleRegister);
+    document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
+    document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    
+    const shipForm = document.getElementById('ship-form');
+    if (shipForm) {
+        shipForm.addEventListener('submit', handleShipOrder);
+    }
+    
+    const refundForm = document.getElementById('refund-form');
+    if (refundForm) {
+        refundForm.addEventListener('submit', handleApplyRefund);
+    }
+    
+    const applySellerForm = document.getElementById('apply-seller-form');
+    if (applySellerForm) {
+        applySellerForm.addEventListener('submit', handleApplySeller);
+    }
+    
+    const sellerAddProductForm = document.getElementById('seller-add-product-form');
+    if (sellerAddProductForm) {
+        sellerAddProductForm.addEventListener('submit', handleSellerAddProduct);
+    }
+    
+    const sellerCreateCouponForm = document.getElementById('seller-create-coupon-form');
+    if (sellerCreateCouponForm) {
+        sellerCreateCouponForm.addEventListener('submit', handleSellerCreateCoupon);
+    }
+    
+    const sellerShipForm = document.getElementById('seller-ship-form');
+    if (sellerShipForm) {
+        sellerShipForm.addEventListener('submit', handleSellerShipOrder);
+    }
+    
+    const issueCouponForm = document.getElementById('issue-coupon-form');
+    if (issueCouponForm) {
+        issueCouponForm.addEventListener('submit', handleIssueCoupon);
+    }
+}
+
+async function handleApplySeller(e) {
+    e.preventDefault();
+    
+    const shopName = document.getElementById('shop-name').value;
+    const shopDescription = document.getElementById('shop-description').value;
+    const contactName = document.getElementById('contact-name').value;
+    const contactPhone = document.getElementById('contact-phone').value;
+    const businessLicense = document.getElementById('business-license').value;
+    
+    try {
+        const response = await fetch('/api/seller/apply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                shop_name: shopName,
+                shop_description: shopDescription,
+                contact_name: contactName,
+                contact_phone: contactPhone,
+                business_license: businessLicense
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('apply-seller');
+            showToast('入驻申请已提交，请等待审核');
+        } else {
+            showError('apply-seller-error', data.error);
+        }
+    } catch (error) {
+        showError('apply-seller-error', '提交失败，请重试');
+    }
+}
+
+function switchSellerTab(tab) {
+    document.querySelectorAll('.admin-tab').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.getElementById('seller-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('seller-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('seller-coupons-section').style.display = tab === 'coupons' ? 'block' : 'none';
+    document.getElementById('seller-shop-info-section').style.display = tab === 'shop-info' ? 'block' : 'none';
+    
+    if (tab === 'products') {
+        loadSellerProducts();
+    } else if (tab === 'orders') {
+        loadSellerOrders();
+    } else if (tab === 'coupons') {
+        loadSellerCoupons();
+    } else if (tab === 'shop-info') {
+        loadSellerShopInfo();
+    }
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('admin-applications-section').style.display = tab === 'applications' ? 'block' : 'none';
+    document.getElementById('admin-issue-coupons-section').style.display = tab === 'issue-coupons' ? 'block' : 'none';
+    
+    if (tab === 'products') {
+        loadAdminProducts();
+    } else if (tab === 'orders') {
+        loadAdminOrders(currentAdminOrderFilter);
+    } else if (tab === 'applications') {
+        loadSellerApplications('all');
+    } else if (tab === 'issue-coupons') {
+        loadAdminCoupons();
+    }
+}
+
+async function loadSellerProducts() {
+    try {
+        const response = await fetch('/api/seller/products');
+        const products = await response.json();
+        renderProducts(products, 'seller-products-grid', true);
+    } catch (error) {
+        console.error('Load seller products error:', error);
+    }
+}
+
+async function loadSellerOrders(status = 'all') {
+    try {
+        let url = '/api/seller/orders';
+        if (status && status !== 'all') {
+            url += `?status=${status}`;
+        }
+        const response = await fetch(url);
+        const orders = await response.json();
+        renderSellerOrders(orders);
+    } catch (error) {
+        console.error('Load seller orders error:', error);
+    }
+}
+
+function filterSellerOrders(status) {
+    currentSellerOrderFilter = status;
+    const buttons = document.querySelectorAll('#seller-orders-section .filter-btn');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    loadSellerOrders(status);
+}
+
+function renderSellerOrders(orders) {
+    const container = document.getElementById('seller-orders-container');
+    
+    if (orders.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无订单</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = orders.map(order => {
+        const orderActions = getSellerOrderActions(order);
+        const logisticsInfo = getLogisticsInfo(order);
+        
+        return `
+        <div class="order-card admin-order-card">
+            <div class="order-card-header">
+                <span class="order-user">用户: ${order.user_name || '未知'}</span>
+                <span class="order-time">下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</span>
+            </div>
+            <div class="order-card-body">
+                <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${order.product_name}" class="order-image">
+                <div class="order-info">
+                    <h4>${order.product_name}</h4>
+                    <p>订单号: #${order.id}</p>
+                    <p>数量: ${order.quantity} 件</p>
+                    <p>单价: ¥${order.product_price ? order.product_price.toFixed(2) : '0.00'}</p>
+                    ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
+                </div>
+            </div>
+            <div class="order-card-footer">
+                <span class="order-status ${getStatusClass(order.status)}">${getStatusText(order.status)}</span>
+                <span class="order-total">订单金额: ¥${order.total_price.toFixed(2)}</span>
+                ${orderActions}
+            </div>
+        </div>
+    `}).join('');
+}
+
+function getSellerOrderActions(order) {
+    let actions = [];
+    
+    if (order.status === 'paid') {
+        actions.push(`<button class="btn btn-primary" onclick="openSellerShipModal(${order.id})">发货</button>`);
+    }
+    
+    if (order.status === 'refunding') {
+        actions.push(`<button class="btn btn-primary" onclick="openSellerRefundReviewModal(${order.id})">审核退款</button>`);
+    }
+    
+    if (actions.length === 0) {
+        return '';
+    }
+    
+    return `<div class="order-actions">${actions.join('')}</div>`;
+}
+
+function openSellerShipModal(orderId) {
+    document.getElementById('seller-ship-order-id').value = orderId;
+    document.getElementById('seller-shipping-company').value = '';
+    document.getElementById('seller-tracking-number').value = '';
+    document.getElementById('seller-ship-error').style.display = 'none';
+    showModal('seller-ship');
+}
+
+async function handleSellerShipOrder(e) {
+    e.preventDefault();
+    
+    const orderId = document.getElementById('seller-ship-order-id').value;
+    const shippingCompany = document.getElementById('seller-shipping-company').value;
+    const trackingNumber = document.getElementById('seller-tracking-number').value;
+    
+    if (!shippingCompany || !trackingNumber) {
+        showError('seller-ship-error', '请填写物流公司和物流单号');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/seller/orders/${orderId}/ship`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                shipping_company: shippingCompany, 
+                tracking_number: trackingNumber 
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('seller-ship');
+            loadSellerOrders(currentSellerOrderFilter);
+            showToast('发货成功！');
+        } else {
+            showError('seller-ship-error', data.error);
+        }
+    } catch (error) {
+        showError('seller-ship-error', '发货失败，请重试');
+    }
+}
+
+function openSellerRefundReviewModal(orderId) {
+    fetch('/api/seller/orders')
+        .then(response => response.json())
+        .then(orders => {
+            const order = orders.find(o => o.id === orderId);
+            if (order) {
+                document.getElementById('review-order-id').value = order.id;
+                document.getElementById('review-order-info').innerHTML = `
+                    <p>订单号: #${order.id}</p>
+                    <p>商品: ${order.product_name}</p>
+                    <p>数量: ${order.quantity} 件</p>
+                    <p>金额: ¥${order.total_price.toFixed(2)}</p>
+                `;
+                document.getElementById('review-refund-reason').textContent = order.refund_reason || '无';
+                
+                const returnSection = document.getElementById('review-return-logistics');
+                if (order.return_logistics_company && order.return_tracking_number) {
+                    returnSection.style.display = 'block';
+                    document.getElementById('review-return-info').textContent = 
+                        `${order.return_logistics_company} - ${order.return_tracking_number}`;
+                } else {
+                    returnSection.style.display = 'none';
+                }
+                
+                document.getElementById('reject-reason').value = '';
+                window.currentRefundReviewType = 'seller';
+                showModal('refund-review');
+            }
+        })
+        .catch(() => showToast('加载订单信息失败'));
+}
+
+async function loadSellerCoupons() {
+    try {
+        const response = await fetch('/api/seller/coupons');
+        const coupons = await response.json();
+        renderSellerCoupons(coupons);
+    } catch (error) {
+        console.error('Load seller coupons error:', error);
+    }
+}
+
+function renderSellerCoupons(coupons) {
+    const container = document.getElementById('seller-coupons-container');
+    
+    if (coupons.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎫</div>
+                <p>暂无优惠券</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = coupons.map(coupon => `
+        <div class="coupon-card">
+            <div class="coupon-left">
+                <div class="coupon-value">
+                    ${coupon.discount_type === 'fixed' ? '¥' + coupon.discount_value : coupon.discount_value + '%'}
+                </div>
+                <div class="coupon-type">${coupon.discount_type === 'fixed' ? '满减券' : '折扣券'}</div>
+            </div>
+            <div class="coupon-right">
+                <h4>${coupon.name}</h4>
+                <p>最低消费: ¥${coupon.min_order_amount || 0}</p>
+                <p>已使用: ${coupon.used_quantity}/${coupon.total_quantity || '不限'}</p>
+                <p>状态: ${coupon.status === 'active' ? '有效' : '已停用'}</p>
+            </div>
+            <div class="coupon-actions">
+                <button class="btn btn-secondary" onclick="toggleCouponStatus(${coupon.id}, '${coupon.status}')">
+                    ${coupon.status === 'active' ? '停用' : '启用'}
+                </button>
+                <button class="btn btn-danger" onclick="deleteSellerCoupon(${coupon.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function previewSellerImage(input) {
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            document.getElementById('seller-preview-img').src = e.target.result;
+            document.getElementById('seller-image-preview').style.display = 'block';
+            document.getElementById('seller-product-image-url').value = '';
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+function clearSellerPreview() {
+    document.getElementById('seller-product-image-file').value = '';
+    document.getElementById('seller-preview-img').src = '';
+    document.getElementById('seller-image-preview').style.display = 'none';
+}
+
+function clearSellerProductForm() {
+    document.getElementById('seller-edit-product-id').value = '';
+    document.getElementById('seller-product-name').value = '';
+    document.getElementById('seller-product-image-url').value = '';
+    document.getElementById('seller-product-stock').value = '';
+    document.getElementById('seller-product-price').value = '';
+    document.getElementById('seller-product-description').value = '';
+    document.getElementById('seller-add-product-title').textContent = '上架新商品';
+    clearSellerPreview();
+}
+
+function editSellerProduct(productId) {
+    clearSellerPreview();
+    fetch(`/api/seller/products/${productId}`)
+        .then(response => response.json())
+        .then(product => {
+            document.getElementById('seller-edit-product-id').value = product.id;
+            document.getElementById('seller-product-name').value = product.name;
+            document.getElementById('seller-product-image-url').value = product.image || '';
+            document.getElementById('seller-product-stock').value = product.stock;
+            document.getElementById('seller-product-price').value = product.price;
+            document.getElementById('seller-product-description').value = product.description || '';
+            document.getElementById('seller-add-product-title').textContent = '编辑商品';
+            showModal('seller-add-product');
+        })
+        .catch(() => showToast('加载商品信息失败'));
+}
+
+async function handleSellerAddProduct(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('seller-edit-product-id').value;
+    const formData = new FormData();
+    
+    formData.append('name', document.getElementById('seller-product-name').value);
+    formData.append('stock', document.getElementById('seller-product-stock').value || 0);
+    formData.append('price', document.getElementById('seller-product-price').value);
+    formData.append('description', document.getElementById('seller-product-description').value || '');
+    
+    const imageFile = document.getElementById('seller-product-image-file').files[0];
+    const imageUrl = document.getElementById('seller-product-image-url').value;
+    
+    if (imageFile) {
+        formData.append('image', imageFile);
+    } else if (imageUrl) {
+        formData.append('image_url', imageUrl);
+    }
+    
+    try {
+        let response;
+        const url = editId ? `/api/seller/products/${editId}` : '/api/seller/products';
+        const method = editId ? 'PUT' : 'POST';
+        
+        response = await fetch(url, {
+            method: method,
+            body: formData
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('seller-add-product');
+            clearSellerProductForm();
+            loadSellerProducts();
+            loadProducts();
+            showToast(editId ? '商品更新成功！' : '商品上架成功！');
+        } else {
+            showError('seller-product-error', data.error);
+        }
+    } catch (error) {
+        showError('seller-product-error', '操作失败，请重试');
+    }
+}
+
+async function deleteSellerProduct(productId) {
+    if (!confirm('确定要删除这个商品吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/seller/products/${productId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadSellerProducts();
+            loadProducts();
+            showToast('商品已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function loadSellerShopInfo() {
+    try {
+        const response = await fetch('/api/seller/shop');
+        const shop = await response.json();
+        renderSellerShopInfo(shop);
+    } catch (error) {
+        console.error('Load seller shop info error:', error);
+    }
+}
+
+function renderSellerShopInfo(shop) {
+    const container = document.getElementById('shop-info-container');
+    
+    container.innerHTML = `
+        <div class="shop-info-card">
+            <div class="shop-info-header">
+                <h3>${shop.name}</h3>
+                <span class="shop-status ${shop.status}">${shop.status === 'active' ? '营业中' : '已关闭'}</span>
+            </div>
+            <div class="shop-info-body">
+                <p><strong>店铺描述:</strong> ${shop.description || '暂无描述'}</p>
+                <p><strong>店主:</strong> ${shop.owner_name}</p>
+                <p><strong>创建时间:</strong> ${new Date(shop.created_at).toLocaleString('zh-CN')}</p>
+            </div>
+        </div>
+    `;
+}
+
+async function handleSellerCreateCoupon(e) {
+    e.preventDefault();
+    
+    const name = document.getElementById('coupon-name').value;
+    const discountType = document.getElementById('coupon-discount-type').value;
+    const discountValue = document.getElementById('coupon-discount-value').value;
+    const minAmount = document.getElementById('coupon-min-amount').value;
+    const totalQuantity = document.getElementById('coupon-total-quantity').value;
+    const validFrom = document.getElementById('coupon-valid-from').value;
+    const validTo = document.getElementById('coupon-valid-to').value;
+    
+    try {
+        const response = await fetch('/api/seller/coupons', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name,
+                discount_type: discountType,
+                discount_value: parseFloat(discountValue),
+                min_order_amount: parseFloat(minAmount) || 0,
+                total_quantity: parseInt(totalQuantity) || 0,
+                valid_from: validFrom || null,
+                valid_to: validTo || null
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('seller-create-coupon');
+            document.getElementById('seller-create-coupon-form').reset();
+            loadSellerCoupons();
+            showToast('优惠券创建成功！券码: ' + data.code);
+        } else {
+            showError('create-coupon-error', data.error);
+        }
+    } catch (error) {
+        showError('create-coupon-error', '创建失败，请重试');
+    }
+}
+
+async function toggleCouponStatus(couponId, currentStatus) {
+    const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
+    
+    try {
+        const response = await fetch(`/api/seller/coupons/${couponId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: newStatus })
+        });
+        
+        if (response.ok) {
+            loadSellerCoupons();
+            showToast(`优惠券已${newStatus === 'active' ? '启用' : '停用'}`);
+        } else {
+            const data = await response.json();
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function deleteSellerCoupon(couponId) {
+    if (!confirm('确定要删除这个优惠券吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/seller/coupons/${couponId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadSellerCoupons();
+            showToast('优惠券已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function loadSellerApplications(status) {
+    try {
+        let url = '/api/admin/seller-applications';
+        if (status && status !== 'all') {
+            url += `?status=${status}`;
+        }
+        const response = await fetch(url);
+        const applications = await response.json();
+        renderSellerApplications(applications);
+    } catch (error) {
+        console.error('Load seller applications error:', error);
+    }
+}
+
+function filterApplications(status) {
+    currentApplicationFilter = status;
+    const buttons = document.querySelectorAll('#admin-applications-section .filter-btn');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    loadSellerApplications(status);
+}
+
+function renderSellerApplications(applications) {
+    const container = document.getElementById('admin-applications-container');
+    
+    if (applications.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无入驻申请</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = applications.map(app => `
+        <div class="order-card">
+            <div class="order-card-header">
+                <span class="order-user">申请人: ${app.applicant_name}</span>
+                <span class="order-time">申请时间: ${new Date(app.created_at).toLocaleString('zh-CN')}</span>
+            </div>
+            <div class="order-card-body">
+                <div class="order-info">
+                    <h4>${app.shop_name}</h4>
+                    <p>店铺描述: ${app.shop_description || '无'}</p>
+                    <p>联系人: ${app.contact_name}</p>
+                    <p>联系电话: ${app.contact_phone}</p>
+                    ${app.business_license ? `<p>营业执照: ${app.business_license}</p>` : ''}
+                    ${app.review_comment ? `<p>审核意见: ${app.review_comment}</p>` : ''}
+                    ${app.reviewed_at ? `<p>审核时间: ${new Date(app.reviewed_at).toLocaleString('zh-CN')}</p>` : ''}
+                </div>
+            </div>
+            <div class="order-card-footer">
+                <span class="order-status ${getStatusClass(app.status)}">${getApplicationStatusText(app.status)}</span>
+                ${app.status === 'pending' ? `
+                    <div class="order-actions">
+                        <button class="btn btn-primary" onclick="openApplicationReviewModal(${app.id})">审核</button>
+                    </div>
+                ` : ''}
+            </div>
+        </div>
+    `).join('');
+}
+
+function getApplicationStatusText(status) {
+    const statusMap = {
+        'pending': '待审核',
+        'approved': '已通过',
+        'rejected': '已拒绝'
+    };
+    return statusMap[status] || status;
+}
+
+function openApplicationReviewModal(applicationId) {
+    fetch('/api/admin/seller-applications')
+        .then(response => response.json())
+        .then(applications => {
+            const app = applications.find(a => a.id === applicationId);
+            if (app) {
+                document.getElementById('review-application-id').value = applicationId;
+                document.getElementById('review-application-info').innerHTML = `
+                    <p>申请人: ${app.applicant_name}</p>
+                    <p>店铺名称: ${app.shop_name}</p>
+                    <p>店铺描述: ${app.shop_description || '无'}</p>
+                    <p>联系人: ${app.contact_name}</p>
+                    <p>联系电话: ${app.contact_phone}</p>
+                `;
+                document.getElementById('review-reject-reason').value = '';
+                showModal('application-review');
+            }
+        })
+        .catch(() => showToast('加载申请信息失败'));
+}
+
+async function approveApplication() {
+    const applicationId = document.getElementById('review-application-id').value;
+    
+    try {
+        const response = await fetch(`/api/admin/seller-applications/${applicationId}/approve`, {
+            method: 'POST'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('application-review');
+            loadSellerApplications(currentApplicationFilter);
+            await checkAuth();
+            showToast('入驻申请已通过，店铺已创建');
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function rejectApplication() {
+    const applicationId = document.getElementById('review-application-id').value;
+    const rejectReason = document.getElementById('review-reject-reason').value;
+    
+    if (!rejectReason.trim()) {
+        showToast('请填写拒绝原因');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/admin/seller-applications/${applicationId}/reject`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ review_comment: rejectReason })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('application-review');
+            loadSellerApplications(currentApplicationFilter);
+            showToast('入驻申请已拒绝');
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function loadAdminCoupons() {
+    try {
+        const response = await fetch('/api/seller/coupons');
+        const coupons = await response.json();
+        
+        const select = document.getElementById('issue-coupon-id');
+        select.innerHTML = '<option value="">请选择优惠券</option>';
+        coupons.forEach(c => {
+            select.innerHTML += `<option value="${c.id}">${c.name} (${c.shop_name || '平台券'})</option>`;
+        });
+    } catch (error) {
+        console.error('Load admin coupons error:', error);
+    }
+}
+
+async function handleIssueCoupon(e) {
+    e.preventDefault();
+    
+    const username = document.getElementById('issue-username').value;
+    const couponId = document.getElementById('issue-coupon-id').value;
+    
+    try {
+        const response = await fetch('/api/admin/coupons/issue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, coupon_id: parseInt(couponId) })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('issue-coupon');
+            document.getElementById('issue-coupon-form').reset();
+            showToast('优惠券已发放');
+        } else {
+            showError('issue-coupon-error', data.error);
+        }
+    } catch (error) {
+        showError('issue-coupon-error', '发放失败，请重试');
+    }
+}
+
+async function loadUserCoupons(status) {
+    try {
+        let url = '/api/user/coupons';
+        if (status) {
+            url += `?status=${status}`;
+        }
+        const response = await fetch(url);
+        const coupons = await response.json();
+        renderUserCoupons(coupons, status);
+    } catch (error) {
+        console.error('Load user coupons error:', error);
+    }
+}
+
+function filterUserCoupons(status) {
+    currentUserCouponFilter = status;
+    const buttons = document.querySelectorAll('#coupons-page .filter-btn');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    loadUserCoupons(status);
+}
+
+function renderUserCoupons(coupons, status) {
+    const container = document.getElementById('user-coupons-container');
+    
+    if (coupons.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎫</div>
+                <p>${status === 'used' ? '暂无已使用的优惠券' : '暂无可用优惠券'}</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = coupons.map(coupon => `
+        <div class="coupon-card">
+            <div class="coupon-left">
+                <div class="coupon-value">
+                    ${coupon.discount_type === 'fixed' ? '¥' + coupon.discount_value : coupon.discount_value + '%'}
+                </div>
+                <div class="coupon-type">${coupon.discount_type === 'fixed' ? '满减券' : '折扣券'}</div>
+            </div>
+            <div class="coupon-right">
+                <h4>${coupon.name}</h4>
+                <p>适用店铺: ${coupon.shop_name || '全场通用'}</p>
+                <p>最低消费: ¥${coupon.min_order_amount || 0}</p>
+                ${coupon.valid_to ? `<p>有效期至: ${new Date(coupon.valid_to).toLocaleString('zh-CN')}</p>` : ''}
+                <p class="coupon-code">券码: ${coupon.code}</p>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function viewShop(shopId) {
+    try {
+        const response = await fetch(`/api/shops/${shopId}`);
+        const data = await response.json();
+        
+        document.getElementById('shop-header').innerHTML = `
+            <div class="shop-header">
+                <div class="shop-header-info">
+                    <h2>${data.shop.name}</h2>
+                    <p>${data.shop.description || '暂无描述'}</p>
+                </div>
+            </div>
+        `;
+        
+        renderProducts(data.products, 'shop-products-container', false);
+        document.getElementById('shop-detail-page').style.display = 'block';
+        document.getElementById('shop-page').style.display = 'none';
+        document.getElementById('orders-page').style.display = 'none';
+        document.getElementById('cart-page').style.display = 'none';
+        document.getElementById('admin-page').style.display = 'none';
+        document.getElementById('seller-page').style.display = 'none';
+        document.getElementById('coupons-page').style.display = 'none';
+    } catch (error) {
+        showToast('加载店铺信息失败');
+    }
+}
+
+function renderProducts(products, containerId, isAdmin) {
+    const container = document.getElementById(containerId);
+    
+    if (products.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📦</div>
+                <p>暂无商品</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = products.map(product => {
+        const isOfficial = product.is_official === 1 || product.shop_id === 0;
+        const officialTag = isOfficial ? '<span class="official-tag">【官方】</span>' : '';
+        
+        return `
+        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${product.name}" class="product-image">
+            <div class="product-content">
+                <h4 class="product-name">${officialTag}${product.name}</h4>
+                ${product.shop_name && !isAdmin ? `
+                    <p class="product-shop" onclick="event.stopPropagation(); viewShop(${product.shop_id})">
+                        🏪 ${product.shop_name}
+                    </p>
+                ` : ''}
+                <p class="product-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
+                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                </p>
+                ${isAdmin ? `
+                    <div class="admin-card-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); ${containerId === 'seller-products-grid' ? `editSellerProduct(${product.id})` : `editProduct(${product.id})`}">编辑</button>
+                        <button class="btn btn-danger" onclick="event.stopPropagation(); ${containerId === 'seller-products-grid' ? `deleteSellerProduct(${product.id})` : `deleteProduct(${product.id})`}">删除</button>
+                    </div>
+                ` : `
+                    <div class="product-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    </div>
+                `}
+            </div>
+        </div>
+    `}).join('');
+}
+
+function renderOrders(orders) {
+    const container = document.getElementById('orders-container');
+    
+    if (orders.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无订单</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = orders.map(order => {
+        const orderActions = getUserOrderActions(order);
+        const logisticsInfo = getLogisticsInfo(order);
+        
+        let reasonDisplay = '';
+        if (order.refund_reason) {
+            if (order.status === 'refunding') {
+                reasonDisplay = `<p class="refund-reason">退款申请中: ${order.refund_reason}</p>`;
+            } else if (order.status === 'paid' || order.status === 'shipped') {
+                reasonDisplay = `<p class="refund-reason" style="background: rgba(231, 76, 60, 0.1); color: #e74c3c; border-left-color: #e74c3c;">退款被拒绝: ${order.refund_reason}</p>`;
+            } else if (order.status === 'refunded') {
+                reasonDisplay = `<p class="refund-reason" style="background: rgba(46, 204, 113, 0.1); color: #27ae60; border-left-color: #27ae60;">已退款: ${order.refund_reason}</p>`;
+            }
+        }
+        
+        return `
+        <div class="order-card">
+            <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${order.product_name}" class="order-image">
+            <div class="order-info">
+                <h4>${order.product_name}</h4>
+                <p>订单号: #${order.id}</p>
+                ${order.shop_name ? `<p class="order-shop">🏪 ${order.shop_name}</p>` : ''}
+                <p>数量: ${order.quantity} 件</p>
+                <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
+                ${order.discount_amount > 0 ? `<p class="discount-info">优惠: -¥${order.discount_amount.toFixed(2)}</p>` : ''}
+                ${reasonDisplay}
+            </div>
+            <span class="order-status ${getStatusClass(order.status)}">${getStatusText(order.status)}</span>
+            <span class="order-total">¥${order.total_price.toFixed(2)}</span>
+            ${orderActions}
+        </div>
+    `}).join('');
+}
+
+let currentSellerOrderFilter = 'all';
+let currentApplicationFilter = 'all';
+let currentUserCouponFilter = 'unused';
+
