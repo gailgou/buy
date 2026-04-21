@@ -29,6 +29,9 @@
                     </span>
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
+                    <button class="nav-btn" onclick="showPage('coupons')">我的优惠券</button>
+                    <button class="nav-btn" id="apply-seller-btn" style="display: none;" onclick="showModal('apply-seller')">申请入驻</button>
+                    <button class="nav-btn" id="seller-btn" style="display: none;" onclick="showPage('seller')">商家后台</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
                     <button class="nav-btn logout-btn" onclick="logout()">退出</button>
                 </div>
@@ -97,6 +100,8 @@
             <div class="admin-nav">
                 <button class="admin-tab active" onclick="switchAdminTab('products')">商品管理</button>
                 <button class="admin-tab" onclick="switchAdminTab('orders')">订单管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('applications')">商家审核</button>
+                <button class="admin-tab" onclick="switchAdminTab('issue-coupons')">发放优惠券</button>
             </div>
             
             <div id="admin-products-section">
@@ -120,6 +125,83 @@
                 </div>
                 <div id="admin-orders-container"></div>
             </div>
+            
+            <div id="admin-applications-section" style="display: none;">
+                <h2 class="page-title">商家入驻审核</h2>
+                <div class="order-filter-tabs">
+                    <button class="filter-btn active" onclick="filterApplications('all')">全部</button>
+                    <button class="filter-btn" onclick="filterApplications('pending')">待审核</button>
+                    <button class="filter-btn" onclick="filterApplications('approved')">已通过</button>
+                    <button class="filter-btn" onclick="filterApplications('rejected')">已拒绝</button>
+                </div>
+                <div id="admin-applications-container"></div>
+            </div>
+            
+            <div id="admin-issue-coupons-section" style="display: none;">
+                <h2 class="page-title">发放优惠券</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('issue-coupon')">发放优惠券</button>
+                </div>
+                <div id="admin-coupons-container"></div>
+            </div>
+        </div>
+
+        <div id="seller-page" class="page" style="display: none;">
+            <div class="admin-nav">
+                <button class="admin-tab active" onclick="switchSellerTab('products')">商品管理</button>
+                <button class="admin-tab" onclick="switchSellerTab('orders')">订单管理</button>
+                <button class="admin-tab" onclick="switchSellerTab('coupons')">优惠券管理</button>
+                <button class="admin-tab" onclick="switchSellerTab('shop-info')">店铺信息</button>
+            </div>
+            
+            <div id="seller-products-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('seller-add-product')">上架新商品</button>
+                </div>
+                <div id="seller-products-grid" class="products-grid"></div>
+            </div>
+            
+            <div id="seller-orders-section" style="display: none;">
+                <h2 class="page-title">订单管理</h2>
+                <div class="order-filter-tabs">
+                    <button class="filter-btn active" onclick="filterSellerOrders('all')">全部</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('unpaid')">待付款</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('paid')">待发货</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('shipped')">已发货</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('delivered')">已完成</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('refunding')">退款中</button>
+                    <button class="filter-btn" onclick="filterSellerOrders('refunded')">已退款</button>
+                </div>
+                <div id="seller-orders-container"></div>
+            </div>
+            
+            <div id="seller-coupons-section" style="display: none;">
+                <h2 class="page-title">优惠券管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('seller-create-coupon')">创建优惠券</button>
+                </div>
+                <div id="seller-coupons-container"></div>
+            </div>
+            
+            <div id="seller-shop-info-section" style="display: none;">
+                <h2 class="page-title">店铺信息</h2>
+                <div id="shop-info-container"></div>
+            </div>
+        </div>
+
+        <div id="coupons-page" class="page" style="display: none;">
+            <h2 class="page-title">我的优惠券</h2>
+            <div class="order-filter-tabs">
+                <button class="filter-btn active" onclick="filterUserCoupons('unused')">可使用</button>
+                <button class="filter-btn" onclick="filterUserCoupons('used')">已使用</button>
+            </div>
+            <div id="user-coupons-container"></div>
+        </div>
+
+        <div id="shop-detail-page" class="page" style="display: none;">
+            <div id="shop-header"></div>
+            <div id="shop-products-container" class="products-grid"></div>
         </div>
     </div>
 
@@ -433,6 +515,203 @@
                     <button class="btn btn-secondary" onclick="hideModal('refund-review')">取消</button>
                     <button class="btn btn-danger" onclick="rejectRefund()">拒绝</button>
                     <button class="btn btn-primary" onclick="approveRefund()">同意退款</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="apply-seller-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('apply-seller')">&times;</span>
+            <h3>商家入驻申请</h3>
+            <form id="apply-seller-form" class="form">
+                <div class="form-group">
+                    <label>店铺名称 *</label>
+                    <input type="text" id="shop-name" required placeholder="请输入店铺名称">
+                </div>
+                <div class="form-group">
+                    <label>店铺描述</label>
+                    <textarea id="shop-description" rows="3" placeholder="请输入店铺描述"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>联系人姓名 *</label>
+                    <input type="text" id="contact-name" required placeholder="请输入联系人姓名">
+                </div>
+                <div class="form-group">
+                    <label>联系电话 *</label>
+                    <input type="tel" id="contact-phone" required placeholder="请输入联系电话">
+                </div>
+                <div class="form-group">
+                    <label>营业执照 (可选)</label>
+                    <input type="text" id="business-license" placeholder="请输入营业执照编号">
+                </div>
+                <div id="apply-seller-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">提交申请</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="seller-add-product-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('seller-add-product')">&times;</span>
+            <h3 id="seller-add-product-title">上架新商品</h3>
+            <form id="seller-add-product-form" class="form" enctype="multipart/form-data">
+                <input type="hidden" id="seller-edit-product-id">
+                <div class="form-group">
+                    <label>商品名称 *</label>
+                    <input type="text" id="seller-product-name" required>
+                </div>
+                <div class="form-group">
+                    <label>商品图片</label>
+                    <div class="image-upload-options">
+                        <label class="upload-label">
+                            <input type="file" id="seller-product-image-file" accept="image/*" onchange="previewSellerImage(this)">
+                            <span class="upload-btn">📁 上传本地图片</span>
+                        </label>
+                        <span style="color: #999; font-size: 13px;">或</span>
+                        <input type="url" id="seller-product-image-url" placeholder="输入图片URL">
+                    </div>
+                    <div class="image-preview" id="seller-image-preview" style="display: none; margin-top: 10px;">
+                        <img id="seller-preview-img" src="" alt="预览">
+                        <button type="button" class="btn btn-secondary" onclick="clearSellerPreview()" style="margin-top: 8px; font-size: 12px; padding: 6px 12px;">清除</button>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>库存数量 *</label>
+                        <input type="number" id="seller-product-stock" min="0" required>
+                    </div>
+                    <div class="form-group">
+                        <label>商品价格 (¥) *</label>
+                        <input type="number" id="seller-product-price" min="0.01" step="0.01" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>商品描述</label>
+                    <textarea id="seller-product-description" rows="4"></textarea>
+                </div>
+                <div id="seller-product-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="seller-create-coupon-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('seller-create-coupon')">&times;</span>
+            <h3>创建优惠券</h3>
+            <form id="seller-create-coupon-form" class="form">
+                <div class="form-group">
+                    <label>优惠券名称 *</label>
+                    <input type="text" id="coupon-name" required placeholder="请输入优惠券名称">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>优惠类型 *</label>
+                        <select id="coupon-discount-type" required>
+                            <option value="fixed">固定金额</option>
+                            <option value="percent">百分比</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>优惠值 *</label>
+                        <input type="number" id="coupon-discount-value" min="0" step="0.01" required placeholder="金额/百分比">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>最低消费金额</label>
+                        <input type="number" id="coupon-min-amount" min="0" step="0.01" placeholder="0表示无限制">
+                    </div>
+                    <div class="form-group">
+                        <label>发放数量</label>
+                        <input type="number" id="coupon-total-quantity" min="0" placeholder="0表示无限量">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>开始时间</label>
+                        <input type="datetime-local" id="coupon-valid-from">
+                    </div>
+                    <div class="form-group">
+                        <label>结束时间</label>
+                        <input type="datetime-local" id="coupon-valid-to">
+                    </div>
+                </div>
+                <div id="create-coupon-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">创建优惠券</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="issue-coupon-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('issue-coupon')">&times;</span>
+            <h3>发放优惠券</h3>
+            <form id="issue-coupon-form" class="form">
+                <div class="form-group">
+                    <label>用户名 *</label>
+                    <input type="text" id="issue-username" required placeholder="请输入用户名">
+                </div>
+                <div class="form-group">
+                    <label>选择优惠券 *</label>
+                    <select id="issue-coupon-id" required>
+                        <option value="">请选择优惠券</option>
+                    </select>
+                </div>
+                <div id="issue-coupon-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">发放</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="seller-ship-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('seller-ship')">&times;</span>
+            <h3>订单发货</h3>
+            <form id="seller-ship-form" class="form">
+                <input type="hidden" id="seller-ship-order-id">
+                <div class="form-group">
+                    <label>物流公司 *</label>
+                    <select id="seller-shipping-company" required>
+                        <option value="">请选择物流公司</option>
+                        <option value="顺丰速运">顺丰速运</option>
+                        <option value="京东物流">京东物流</option>
+                        <option value="圆通速递">圆通速递</option>
+                        <option value="中通快递">中通快递</option>
+                        <option value="申通快递">申通快递</option>
+                        <option value="韵达速递">韵达速递</option>
+                        <option value="中国邮政">中国邮政</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>物流单号 *</label>
+                    <input type="text" id="seller-tracking-number" required placeholder="请输入物流单号">
+                </div>
+                <div id="seller-ship-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">确认发货</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="application-review-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('application-review')">&times;</span>
+            <h3>入驻申请审核</h3>
+            <div class="form">
+                <input type="hidden" id="review-application-id">
+                <div class="form-group">
+                    <label>申请信息</label>
+                    <div id="review-application-info" class="order-info-box"></div>
+                </div>
+                <div class="form-group">
+                    <label>拒绝原因 (仅拒绝时填写)</label>
+                    <textarea id="review-reject-reason" rows="2" placeholder="请输入拒绝原因"></textarea>
+                </div>
+                <div class="modal-actions">
+                    <button class="btn btn-secondary" onclick="hideModal('application-review')">取消</button>
+                    <button class="btn btn-danger" onclick="rejectApplication()">拒绝</button>
+                    <button class="btn btn-primary" onclick="approveApplication()">通过</button>
                 </div>
             </div>
         </div>
