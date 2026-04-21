@@ -300,8 +300,6 @@ app.delete('/api/products/:id', isAdmin, async (req, res) => {
 app.get('/api/orders', isAuthenticated, async (req, res) => {
     try {
         const { status } = req.query;
-        const user = await getQuery('SELECT shop_id, is_seller FROM users WHERE id = ?', [req.session.userId]);
-        const isSeller = user && user.is_seller === 1 && user.shop_id !== null;
         
         let sql = `
             SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price,
@@ -310,24 +308,13 @@ app.get('/api/orders', isAuthenticated, async (req, res) => {
             JOIN products p ON o.product_id = p.id
             JOIN users u ON o.user_id = u.id
             LEFT JOIN shops s ON o.shop_id = s.id
+            WHERE o.user_id = ?
         `;
-        let params = [];
+        let params = [req.session.userId];
 
-        if (isSeller) {
-            sql += ' WHERE o.shop_id = ?';
-            params = [user.shop_id];
-            if (status) {
-                sql += ' AND o.status = ?';
-                params.push(status);
-            }
-        } else {
-            if (status) {
-                sql += ' WHERE o.user_id = ? AND o.status = ?';
-                params = [req.session.userId, status];
-            } else {
-                sql += ' WHERE o.user_id = ?';
-                params = [req.session.userId];
-            }
+        if (status) {
+            sql += ' AND o.status = ?';
+            params.push(status);
         }
         
         sql += ' ORDER BY o.created_at DESC';
@@ -1539,7 +1526,7 @@ app.delete('/api/seller/coupons/:id', isSeller, async (req, res) => {
     }
 });
 
-app.post('/api/admin/coupons/issue', isAdmin, async (req, res) => {
+app.post('/api/admin/coupons/issue', isSeller, async (req, res) => {
     const { username, coupon_id } = req.body;
 
     if (!username || !coupon_id) {
@@ -1552,9 +1539,9 @@ app.post('/api/admin/coupons/issue', isAdmin, async (req, res) => {
             return res.status(404).json({ error: '用户不存在' });
         }
 
-        const coupon = await getQuery('SELECT * FROM coupons WHERE id = ?', [coupon_id]);
+        const coupon = await getQuery('SELECT * FROM coupons WHERE id = ? AND shop_id = ?', [coupon_id, req.shopId]);
         if (!coupon) {
-            return res.status(404).json({ error: '优惠券不存在' });
+            return res.status(404).json({ error: '优惠券不存在或不属于您的店铺' });
         }
 
         const existingUserCoupon = await getQuery(`
