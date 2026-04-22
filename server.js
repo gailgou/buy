@@ -231,6 +231,8 @@ app.get('/api/products', async (req, res) => {
             hide_out_of_stock = 'true'
         } = req.query;
 
+        console.log('API /api/products query:', req.query);
+
         let conditions = [];
         let params = [];
 
@@ -240,7 +242,7 @@ app.get('/api/products', async (req, res) => {
 
         if (category_id) {
             conditions.push('category_id = ?');
-            params.push(category_id);
+            params.push(parseInt(category_id));
         }
 
         if (min_price !== undefined) {
@@ -276,9 +278,16 @@ app.get('/api/products', async (req, res) => {
             orderClause = 'ORDER BY created_at DESC';
         }
 
+        console.log('SQL whereClause:', whereClause);
+        console.log('SQL params:', params);
+
         const countSql = `SELECT COUNT(*) as total FROM products ${whereClause}`;
+        console.log('Count SQL:', countSql);
+        
         const countResult = await getQuery(countSql, params);
         const total = countResult.total;
+
+        console.log('Total count:', total);
 
         const pageNum = parseInt(page) || 1;
         const limitNum = parseInt(limit) || 10;
@@ -291,7 +300,12 @@ app.get('/api/products', async (req, res) => {
             ${whereClause} ${orderClause} 
             LIMIT ? OFFSET ?
         `;
+        
+        console.log('Select SQL:', selectSql);
+        
         const products = await allQuery(selectSql, [...params, limitNum, offset]);
+
+        console.log('Found products:', products.length);
 
         const totalPages = Math.ceil(total / limitNum);
 
@@ -306,7 +320,8 @@ app.get('/api/products', async (req, res) => {
         });
     } catch (error) {
         console.error('Get products error:', error);
-        res.status(500).json({ error: '获取商品列表失败' });
+        console.error('Error stack:', error.stack);
+        res.status(500).json({ error: error.message || '获取商品列表失败' });
     }
 });
 

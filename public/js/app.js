@@ -307,8 +307,20 @@ async function loadProducts() {
             params.append('search_type', currentFilters.search_type);
         }
         
+        console.log('Loading products with params:', params.toString());
+        
         const response = await fetch(`/api/products?${params.toString()}`);
         const data = await response.json();
+        
+        console.log('API Response:', data);
+        
+        if (!response.ok) {
+            throw new Error(data.error || '服务器错误');
+        }
+        
+        if (!data.products || !data.pagination) {
+            throw new Error('返回数据格式不正确');
+        }
         
         const { products, pagination } = data;
         totalPages = pagination.total_pages;
@@ -319,7 +331,12 @@ async function loadProducts() {
         updatePagination();
     } catch (error) {
         console.error('Load products error:', error);
-        showToast('加载商品列表失败');
+        showToast('加载商品列表失败: ' + error.message);
+        
+        renderProductsList([]);
+        totalPages = 0;
+        totalItems = 0;
+        updatePagination();
     }
 }
 
