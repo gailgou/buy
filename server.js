@@ -100,7 +100,10 @@ async function isSeller(req, res, next) {
     
     try {
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user && user.is_seller === 1 && user.shop_id !== null) {
+        const isSellerFlag = user && (user.is_seller === 1 || user.is_seller === '1' || user.is_seller === true);
+        const hasShop = user && user.shop_id !== null && user.shop_id !== undefined;
+        
+        if (isSellerFlag && hasShop) {
             req.session.shopId = user.shop_id;
             req.shopId = user.shop_id;
             return next();
@@ -1873,9 +1876,8 @@ app.post('/api/reviews/:id/additional', isAuthenticated, reviewMediaUpload.array
     
     try {
         const review = await getQuery(`
-            SELECT r.*, o.order_id
+            SELECT r.*
             FROM reviews r
-            JOIN orders o ON r.order_id = o.id
             WHERE r.id = ? AND r.user_id = ?
         `, [reviewId, req.session.userId]);
         
