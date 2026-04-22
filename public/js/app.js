@@ -227,14 +227,48 @@ function resetFilters() {
     
     currentPage = 1;
     loadProducts();
+    updateSearchUI();
 }
 
 function searchProducts() {
-    currentFilters.keyword = document.getElementById('search-keyword')?.value || '';
-    currentFilters.search_type = document.getElementById('search-type')?.value || 'fuzzy';
+    const keyword = document.getElementById('search-keyword')?.value || '';
+    const searchType = document.getElementById('search-type')?.value || 'fuzzy';
+    
+    currentFilters.keyword = keyword;
+    currentFilters.search_type = searchType;
     
     currentPage = 1;
     loadProducts();
+    
+    updateSearchUI();
+}
+
+function clearSearch() {
+    currentFilters.keyword = '';
+    currentFilters.search_type = 'fuzzy';
+    
+    document.getElementById('search-keyword').value = '';
+    document.getElementById('search-type').value = 'fuzzy';
+    
+    currentPage = 1;
+    loadProducts();
+    
+    updateSearchUI();
+}
+
+function updateSearchUI() {
+    const clearBtn = document.getElementById('clear-search-btn');
+    const searchStatus = document.getElementById('search-status');
+    const searchText = document.getElementById('current-search-text');
+    
+    if (currentFilters.keyword) {
+        clearBtn.style.display = 'inline-block';
+        searchStatus.style.display = 'block';
+        searchText.textContent = `"${currentFilters.keyword}" (${currentFilters.search_type === 'fuzzy' ? '模糊匹配' : '精准匹配'})`;
+    } else {
+        clearBtn.style.display = 'none';
+        searchStatus.style.display = 'none';
+    }
 }
 
 function prevPage() {

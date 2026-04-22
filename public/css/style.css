@@ -1056,6 +1056,19 @@ body {
     border-color: #667eea;
 }
 
+.search-status {
+    background: rgba(102, 126, 234, 0.1);
+    padding: 10px 16px;
+    border-radius: 8px;
+    margin-bottom: 15px;
+    font-size: 14px;
+    color: #667eea;
+}
+
+.search-text {
+    font-weight: 600;
+}
+
 .filter-section {
     display: flex;
     flex-wrap: wrap;
