@@ -237,45 +237,45 @@ app.get('/api/products', async (req, res) => {
         let params = [];
 
         if (hide_out_of_stock === 'true') {
-            conditions.push('stock > 0');
+            conditions.push('p.stock > 0');
         }
 
         if (category_id) {
-            conditions.push('category_id = ?');
+            conditions.push('p.category_id = ?');
             params.push(parseInt(category_id));
         }
 
         if (min_price !== undefined) {
-            conditions.push('price >= ?');
+            conditions.push('p.price >= ?');
             params.push(parseFloat(min_price));
         }
 
         if (max_price !== undefined) {
-            conditions.push('price <= ?');
+            conditions.push('p.price <= ?');
             params.push(parseFloat(max_price));
         }
 
         if (keyword) {
             if (search_type === 'exact') {
-                conditions.push('name = ?');
+                conditions.push('p.name = ?');
                 params.push(keyword);
             } else {
-                conditions.push('name LIKE ?');
+                conditions.push('p.name LIKE ?');
                 params.push(`%${keyword}%`);
             }
         }
 
         const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
-        let orderClause = 'ORDER BY created_at DESC';
+        let orderClause = 'ORDER BY p.created_at DESC';
         if (sort === 'price_asc') {
-            orderClause = 'ORDER BY price ASC';
+            orderClause = 'ORDER BY p.price ASC';
         } else if (sort === 'price_desc') {
-            orderClause = 'ORDER BY price DESC';
+            orderClause = 'ORDER BY p.price DESC';
         } else if (sort === 'time_asc') {
-            orderClause = 'ORDER BY created_at ASC';
+            orderClause = 'ORDER BY p.created_at ASC';
         } else if (sort === 'time_desc') {
-            orderClause = 'ORDER BY created_at DESC';
+            orderClause = 'ORDER BY p.created_at DESC';
         }
 
         console.log('SQL whereClause:', whereClause);
