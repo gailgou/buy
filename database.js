@@ -40,9 +40,25 @@ async function initDatabase() {
       password TEXT NOT NULL,
       balance REAL DEFAULT 0,
       is_admin INTEGER DEFAULT 0,
+      is_seller INTEGER DEFAULT 0,
+      shop_id INTEGER,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  const userCols = await allQuery(`PRAGMA table_info(users)`);
+  const userColNames = userCols.map(c => c.name);
+  
+  try {
+    if (!userColNames.includes('is_seller')) {
+      await runQuery(`ALTER TABLE users ADD COLUMN is_seller INTEGER DEFAULT 0`);
+    }
+    if (!userColNames.includes('shop_id')) {
+      await runQuery(`ALTER TABLE users ADD COLUMN shop_id INTEGER`);
+    }
+  } catch (err) {
+    console.log('检查users表结构时出错:', err);
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS products (
@@ -52,9 +68,21 @@ async function initDatabase() {
       stock INTEGER DEFAULT 0,
       price REAL NOT NULL,
       description TEXT,
+      shop_id INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  const productCols = await allQuery(`PRAGMA table_info(products)`);
+  const productColNames = productCols.map(c => c.name);
+  
+  try {
+    if (!productColNames.includes('shop_id')) {
+      await runQuery(`ALTER TABLE products ADD COLUMN shop_id INTEGER DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查products表结构时出错:', err);
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS orders (
@@ -64,11 +92,71 @@ async function initDatabase() {
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
       status TEXT DEFAULT 'unpaid',
+      shipping_company TEXT,
+      tracking_number TEXT,
+      paid_at DATETIME,
+      shipped_at DATETIME,
+      return_logistics_company TEXT,
+      return_tracking_number TEXT,
+      refund_reason TEXT,
+      refunded_at DATETIME,
+      delivered_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      shop_id INTEGER DEFAULT 0,
+      coupon_id INTEGER,
+      discount_amount REAL DEFAULT 0,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
   `);
+
+  const cols = await allQuery(`PRAGMA table_info(orders)`);
+  const colNames = cols.map(c => c.name);
+  
+  try {
+    if (!colNames.includes('shipping_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipping_company TEXT`);
+    }
+    if (!colNames.includes('tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN tracking_number TEXT`);
+    }
+    if (!colNames.includes('paid_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN paid_at DATETIME`);
+    }
+    if (!colNames.includes('shipped_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipped_at DATETIME`);
+    }
+    if (!colNames.includes('return_logistics_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_logistics_company TEXT`);
+    }
+    if (!colNames.includes('return_tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_tracking_number TEXT`);
+    }
+    if (!colNames.includes('refund_reason')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refund_reason TEXT`);
+    }
+    if (!colNames.includes('refunded_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refunded_at DATETIME`);
+    }
+    if (!colNames.includes('delivered_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN delivered_at DATETIME`);
+    }
+    if (!colNames.includes('updated_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN updated_at DATETIME`);
+    }
+    if (!colNames.includes('shop_id')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shop_id INTEGER DEFAULT 0`);
+    }
+    if (!colNames.includes('coupon_id')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN coupon_id INTEGER`);
+    }
+    if (!colNames.includes('discount_amount')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN discount_amount REAL DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查orders表结构时出错:', err);
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (
@@ -85,13 +173,197 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS shops (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      logo TEXT,
+      description TEXT,
+      owner_id INTEGER NOT NULL,
+      status TEXT DEFAULT 'active',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (owner_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS seller_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      shop_name TEXT NOT NULL,
+      shop_description TEXT,
+      contact_name TEXT,
+      contact_phone TEXT,
+      business_license TEXT,
+      status TEXT DEFAULT 'pending',
+      review_comment TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS coupons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      code TEXT UNIQUE,
+      shop_id INTEGER DEFAULT 0,
+      discount_type TEXT DEFAULT 'fixed',
+      discount_value REAL NOT NULL,
+      min_order_amount REAL DEFAULT 0,
+      total_quantity INTEGER DEFAULT 0,
+      used_quantity INTEGER DEFAULT 0,
+      valid_from DATETIME,
+      valid_to DATETIME,
+      status TEXT DEFAULT 'active',
+      created_by INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (shop_id) REFERENCES shops(id),
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS user_coupons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      coupon_id INTEGER NOT NULL,
+      order_id INTEGER,
+      status TEXT DEFAULT 'unused',
+      received_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      used_at DATETIME,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (coupon_id) REFERENCES coupons(id),
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      UNIQUE(user_id, coupon_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      shop_id INTEGER DEFAULT 0,
+      rating INTEGER NOT NULL,
+      rating_type TEXT NOT NULL,
+      content TEXT,
+      is_anonymous INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (shop_id) REFERENCES shops(id)
+    )
+  `);
+
+  const reviewCols = await allQuery(`PRAGMA table_info(reviews)`);
+  const reviewColNames = reviewCols.map(c => c.name);
+  
+  try {
+    if (!reviewColNames.includes('has_additional_review')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN has_additional_review INTEGER DEFAULT 0`);
+    }
+    if (!reviewColNames.includes('service_rating')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN service_rating INTEGER`);
+    }
+    if (!reviewColNames.includes('logistics_rating')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN logistics_rating INTEGER`);
+    }
+  } catch (err) {
+    console.log('检查reviews表结构时出错:', err);
+  }
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS review_medias (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL,
+      media_url TEXT NOT NULL,
+      media_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS additional_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      service_rating INTEGER,
+      logistics_rating INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS additional_review_medias (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      additional_review_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL,
+      media_url TEXT NOT NULL,
+      media_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (additional_review_id) REFERENCES additional_reviews(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS seller_replies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL,
+      shop_id INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id),
+      FOREIGN KEY (shop_id) REFERENCES shops(id)
+    )
+  `);
+
+  const orderReviewCols = await allQuery(`PRAGMA table_info(orders)`);
+  const orderReviewColNames = orderReviewCols.map(c => c.name);
+  
+  try {
+    if (!orderReviewColNames.includes('has_reviewed')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN has_reviewed INTEGER DEFAULT 0`);
+    }
+    if (!orderReviewColNames.includes('has_additional_review')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN has_additional_review INTEGER DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查orders表结构时出错:', err);
+  }
+
+  const officialShop = await getQuery('SELECT * FROM shops WHERE id = 0');
+  if (!officialShop) {
+    const result = await runQuery(`
+      INSERT INTO shops (id, name, description, owner_id, status)
+      VALUES (0, '官方', '平台官方店铺', 0, 'active')
+    `);
+    await runQuery(`UPDATE products SET shop_id = 0 WHERE shop_id IS NULL OR shop_id = 0`);
+    await runQuery(`UPDATE orders SET shop_id = 0 WHERE shop_id IS NULL OR shop_id = 0`);
+  }
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
     await runQuery(`
-      INSERT INTO users (username, password, balance, is_admin)
-      VALUES (?, ?, ?, ?)
-    `, ['admin', hashedPassword, 0, 1]);
+      INSERT INTO users (username, password, balance, is_admin, is_seller, shop_id)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `, ['admin', hashedPassword, 0, 1, 1, 0]);
+  } else {
+    if (!adminCheck.is_seller || adminCheck.shop_id !== 0) {
+      await runQuery(`
+        UPDATE users SET is_seller = 1, shop_id = 0 WHERE username = ?
+      `, ['admin']);
+    }
   }
 
   const sampleProducts = await getQuery('SELECT COUNT(*) as count FROM products');
