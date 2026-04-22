@@ -392,6 +392,17 @@ function getUserOrderActions(order) {
         actions.push(`<button class="btn btn-secondary" onclick="openRefundModal(${order.id}, '${order.status}')">申请退款</button>`);
     }
     
+    if (order.status === 'delivered') {
+        if (order.has_reviewed) {
+            if (!order.has_additional_reviewed) {
+                actions.push(`<button class="btn btn-secondary" onclick="openAdditionalReviewModal(${order.id})">追评</button>`);
+            }
+            actions.push(`<button class="btn btn-secondary btn-small" onclick="viewOrderReview(${order.id})">查看评价</button>`);
+        } else {
+            actions.push(`<button class="btn btn-primary" onclick="openReviewModal(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', '${order.product_image || ''}')">评价</button>`);
+        }
+    }
+    
     if (actions.length === 0) {
         return '';
     }
@@ -711,10 +722,19 @@ async function loadAdminProducts() {
     }
 }
 
+let currentProductId = null;
+
 async function viewProduct(productId) {
     try {
-        const response = await fetch(`/api/products/${productId}`);
-        const product = await response.json();
+        currentProductId = productId;
+        
+        const [productResponse, statsResponse] = await Promise.all([
+            fetch(`/api/products/${productId}`),
+            fetch(`/api/products/${productId}/reviews/stats`)
+        ]);
+        
+        const product = await productResponse.json();
+        const stats = await statsResponse.json();
         
         currentProduct = product;
         
@@ -727,6 +747,19 @@ async function viewProduct(productId) {
         document.getElementById('purchase-quantity').max = product.stock;
         
         updateTotalPrice();
+        
+        renderReviewStats(stats);
+        
+        currentProductReviewFilter = 'all';
+        const buttons = document.querySelectorAll('.review-filter-tabs .filter-tab');
+        buttons.forEach(btn => {
+            btn.classList.remove('active');
+            if (btn.textContent === '全部') {
+                btn.classList.add('active');
+            }
+        });
+        
+        loadProductReviews(productId, 'all', 1);
         
         const purchaseSection = document.getElementById('purchase-section');
         const loginHint = document.getElementById('login-hint');
@@ -741,8 +774,67 @@ async function viewProduct(productId) {
         
         showModal('product');
     } catch (error) {
+        console.error('Load product error:', error);
         showToast('加载商品详情失败');
     }
+}
+
+function renderReviewStats(stats) {
+    const container = document.getElementById('review-stats');
+    
+    if (!stats || stats.total === 0) {
+        container.innerHTML = `
+            <div class="no-reviews-stats">
+                <p>暂无评价</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const avgRating = stats.avg_rating || 0;
+    const goodRate = stats.total > 0 ? Math.round((stats.good_count / stats.total) * 100) : 0;
+    const mediumRate = stats.total > 0 ? Math.round((stats.medium_count / stats.total) * 100) : 0;
+    const poorRate = stats.total > 0 ? Math.round((stats.poor_count / stats.total) * 100) : 0;
+    
+    container.innerHTML = `
+        <div class="stats-overview">
+            <div class="avg-rating">
+                <span class="rating-value">${avgRating.toFixed(1)}</span>
+                <span class="rating-stars-display">${'★'.repeat(Math.round(avgRating))}${'☆'.repeat(5 - Math.round(avgRating))}</span>
+            </div>
+            <div class="total-reviews">
+                <span class="count">${stats.total}</span>
+                <span class="label">条评价</span>
+            </div>
+            <div class="good-rate">
+                <span class="rate-value">${goodRate}%</span>
+                <span class="label">好评率</span>
+            </div>
+        </div>
+        <div class="rating-bars">
+            <div class="rating-bar-row">
+                <span class="rating-label">好评</span>
+                <div class="rating-bar">
+                    <div class="rating-bar-fill good" style="width: ${goodRate}%"></div>
+                </div>
+                <span class="rating-count">${stats.good_count}</span>
+            </div>
+            <div class="rating-bar-row">
+                <span class="rating-label">中评</span>
+                <div class="rating-bar">
+                    <div class="rating-bar-fill medium" style="width: ${mediumRate}%"></div>
+                </div>
+                <span class="rating-count">${stats.medium_count}</span>
+            </div>
+            <div class="rating-bar-row">
+                <span class="rating-label">差评</span>
+                <div class="rating-bar">
+                    <div class="rating-bar-fill poor" style="width: ${poorRate}%"></div>
+                </div>
+                <span class="rating-count">${stats.poor_count}</span>
+            </div>
+        </div>
+    `;
 }
 
 function changeQuantity(delta) {
@@ -1560,6 +1652,26 @@ function setupEventListeners() {
     if (issueCouponForm) {
         issueCouponForm.addEventListener('submit', handleIssueCoupon);
     }
+    
+    const reviewForm = document.getElementById('review-form');
+    if (reviewForm) {
+        reviewForm.addEventListener('submit', handleReviewSubmit);
+    }
+    
+    const additionalReviewForm = document.getElementById('additional-review-form');
+    if (additionalReviewForm) {
+        additionalReviewForm.addEventListener('submit', handleAdditionalReviewSubmit);
+    }
+    
+    const sellerReplyForm = document.getElementById('seller-reply-form');
+    if (sellerReplyForm) {
+        sellerReplyForm.addEventListener('submit', handleSellerReply);
+    }
+    
+    setTimeout(() => {
+        setupRatingStars();
+        setupRatingTypeButtons();
+    }, 100);
 }
 
 async function handleApplySeller(e) {
@@ -1603,6 +1715,7 @@ function switchSellerTab(tab) {
     
     document.getElementById('seller-products-section').style.display = tab === 'products' ? 'block' : 'none';
     document.getElementById('seller-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('seller-reviews-section').style.display = tab === 'reviews' ? 'block' : 'none';
     document.getElementById('seller-coupons-section').style.display = tab === 'coupons' ? 'block' : 'none';
     document.getElementById('seller-shop-info-section').style.display = tab === 'shop-info' ? 'block' : 'none';
     
@@ -1610,6 +1723,16 @@ function switchSellerTab(tab) {
         loadSellerProducts();
     } else if (tab === 'orders') {
         loadSellerOrders();
+    } else if (tab === 'reviews') {
+        currentSellerReviewFilter = 'all';
+        const buttons = document.querySelectorAll('#seller-reviews-section .filter-tab');
+        buttons.forEach(btn => {
+            btn.classList.remove('active');
+            if (btn.textContent === '全部') {
+                btn.classList.add('active');
+            }
+        });
+        loadSellerReviews('all', 1);
     } else if (tab === 'coupons') {
         loadSellerCoupons();
     } else if (tab === 'shop-info') {
@@ -2455,4 +2578,923 @@ function renderOrders(orders) {
 let currentSellerOrderFilter = 'all';
 let currentApplicationFilter = 'all';
 let currentUserCouponFilter = 'unused';
+
+let currentReviewRating = 0;
+let currentServiceRating = 0;
+let currentLogisticsRating = 0;
+let reviewMediaFiles = [];
+let additionalMediaFiles = [];
+
+function setupRatingStars() {
+    document.querySelectorAll('.rating-stars').forEach(container => {
+        const stars = container.querySelectorAll('.star');
+        stars.forEach(star => {
+            star.addEventListener('click', function() {
+                const rating = parseInt(this.dataset.rating);
+                const containerId = container.id;
+                
+                if (containerId === 'review-rating') {
+                    currentReviewRating = rating;
+                    document.getElementById('review-rating-display').textContent = getRatingText(rating);
+                    autoSelectRatingType(rating);
+                } else if (containerId === 'service-rating') {
+                    currentServiceRating = rating;
+                    document.getElementById('service-rating-display').textContent = getRatingText(rating);
+                } else if (containerId === 'logistics-rating') {
+                    currentLogisticsRating = rating;
+                    document.getElementById('logistics-rating-display').textContent = getRatingText(rating);
+                }
+                
+                stars.forEach((s, index) => {
+                    if (index < rating) {
+                        s.classList.add('active');
+                    } else {
+                        s.classList.remove('active');
+                    }
+                });
+            });
+            
+            star.addEventListener('mouseenter', function() {
+                const rating = parseInt(this.dataset.rating);
+                stars.forEach((s, index) => {
+                    if (index < rating) {
+                        s.style.color = '#667eea';
+                    } else {
+                        s.style.color = '';
+                    }
+                });
+            });
+            
+            star.addEventListener('mouseleave', function() {
+                const containerId = container.id;
+                let currentRating = 0;
+                
+                if (containerId === 'review-rating') {
+                    currentRating = currentReviewRating;
+                } else if (containerId === 'service-rating') {
+                    currentRating = currentServiceRating;
+                } else if (containerId === 'logistics-rating') {
+                    currentRating = currentLogisticsRating;
+                }
+                
+                stars.forEach((s, index) => {
+                    s.style.color = '';
+                    if (index < currentRating) {
+                        s.classList.add('active');
+                    } else {
+                        s.classList.remove('active');
+                    }
+                });
+            });
+        });
+    });
+}
+
+function getRatingText(rating) {
+    const texts = {
+        1: '非常差',
+        2: '较差',
+        3: '一般',
+        4: '满意',
+        5: '非常满意'
+    };
+    return texts[rating] || '';
+}
+
+function autoSelectRatingType(rating) {
+    let type = 'good';
+    if (rating <= 1) type = 'poor';
+    else if (rating <= 3) type = 'medium';
+    
+    const buttons = document.querySelectorAll('#review-rating-type .rating-type-btn');
+    buttons.forEach(btn => {
+        btn.classList.remove('active');
+        if (btn.dataset.type === type) {
+            btn.classList.add('active');
+        }
+    });
+}
+
+function setupRatingTypeButtons() {
+    const buttons = document.querySelectorAll('#review-rating-type .rating-type-btn');
+    buttons.forEach(btn => {
+        btn.addEventListener('click', function() {
+            buttons.forEach(b => b.classList.remove('active'));
+            this.classList.add('active');
+        });
+    });
+}
+
+function openReviewModal(orderId, productId, productName, productImage) {
+    document.getElementById('review-order-id').value = orderId;
+    document.getElementById('review-product-id').value = productId;
+    
+    const productInfoHtml = `
+        <div class="review-product-card">
+            <img src="${productImage || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${productName}" class="review-product-image">
+            <div class="review-product-detail">
+                <h4>${productName}</h4>
+            </div>
+        </div>
+    `;
+    document.getElementById('review-product-info').innerHTML = productInfoHtml;
+    
+    currentReviewRating = 0;
+    reviewMediaFiles = [];
+    document.getElementById('review-rating-display').textContent = '';
+    document.getElementById('review-content').value = '';
+    document.getElementById('review-anonymous').checked = false;
+    document.getElementById('review-error').style.display = 'none';
+    document.getElementById('review-media-preview').innerHTML = '';
+    
+    const stars = document.querySelectorAll('#review-rating .star');
+    stars.forEach(s => s.classList.remove('active'));
+    
+    const typeButtons = document.querySelectorAll('#review-rating-type .rating-type-btn');
+    typeButtons.forEach(b => b.classList.remove('active'));
+    
+    showModal('review');
+}
+
+function openAdditionalReviewModal(orderId) {
+    fetch(`/api/orders/${orderId}/review-status`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.review_id) {
+                document.getElementById('additional-review-id').value = data.review_id;
+                currentServiceRating = 0;
+                currentLogisticsRating = 0;
+                additionalMediaFiles = [];
+                
+                document.getElementById('additional-review-content').value = '';
+                document.getElementById('additional-review-error').style.display = 'none';
+                document.getElementById('additional-media-preview').innerHTML = '';
+                document.getElementById('service-rating-display').textContent = '';
+                document.getElementById('logistics-rating-display').textContent = '';
+                
+                const serviceStars = document.querySelectorAll('#service-rating .star');
+                const logisticsStars = document.querySelectorAll('#logistics-rating .star');
+                serviceStars.forEach(s => s.classList.remove('active'));
+                logisticsStars.forEach(s => s.classList.remove('active'));
+                
+                showModal('additional-review');
+            } else {
+                showToast('请先对该订单进行评价');
+            }
+        })
+        .catch(() => {
+            showToast('获取订单信息失败');
+        });
+}
+
+function viewOrderReview(orderId) {
+    fetch(`/api/orders/${orderId}/review-status`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.review_id) {
+                fetch(`/api/reviews/${data.review_id}`)
+                    .then(response => response.json())
+                    .then(review => {
+                        renderReviewDetail(review);
+                        showModal('view-review');
+                    })
+                    .catch(() => {
+                        showToast('加载评价详情失败');
+                    });
+            } else {
+                showToast('该订单暂无评价');
+            }
+        })
+        .catch(() => {
+            showToast('获取订单信息失败');
+        });
+}
+
+function renderReviewDetail(review) {
+    const container = document.getElementById('view-review-content');
+    
+    const ratingTypeText = {
+        'good': '好评',
+        'medium': '中评',
+        'poor': '差评'
+    };
+    
+    const ratingTypeClass = {
+        'good': 'rating-type-good',
+        'medium': 'rating-type-medium',
+        'poor': 'rating-type-poor'
+    };
+    
+    let mediasHtml = '';
+    if (review.medias && review.medias.length > 0) {
+        mediasHtml = `
+            <div class="review-medias">
+                <h5>评价图片/视频</h5>
+                <div class="media-grid">
+                    ${review.medias.map(media => {
+                        const isVideo = media.media_type === 'video';
+                        return `
+                            <div class="media-item">
+                                ${isVideo ? 
+                                    `<video src="${media.media_url}" controls></video>` : 
+                                    `<img src="${media.media_url}" alt="评价图片">`
+                                }
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+            </div>
+        `;
+    }
+    
+    let additionalHtml = '';
+    if (review.additional_review) {
+        const ar = review.additional_review;
+        let additionalMediasHtml = '';
+        if (ar.medias && ar.medias.length > 0) {
+            additionalMediasHtml = `
+                <div class="additional-medias">
+                    <div class="media-grid">
+                        ${ar.medias.map(media => {
+                            const isVideo = media.media_type === 'video';
+                            return `
+                                <div class="media-item">
+                                    ${isVideo ? 
+                                        `<video src="${media.media_url}" controls></video>` : 
+                                        `<img src="${media.media_url}" alt="追评图片">`
+                                    }
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        additionalHtml = `
+            <div class="additional-review-section">
+                <h4>追评</h4>
+                <p class="additional-content">${ar.content || '无追评内容'}</p>
+                ${ar.service_rating ? `<p class="additional-rating">商家服务: ${ar.service_rating}星</p>` : ''}
+                ${ar.logistics_rating ? `<p class="additional-rating">物流速度: ${ar.logistics_rating}星</p>` : ''}
+                ${additionalMediasHtml}
+                <p class="review-time">追评时间: ${new Date(ar.created_at).toLocaleString('zh-CN')}</p>
+            </div>
+        `;
+    }
+    
+    let sellerReplyHtml = '';
+    if (review.seller_reply) {
+        sellerReplyHtml = `
+            <div class="seller-reply-section">
+                <h4>商家回复</h4>
+                <p class="reply-content">${review.seller_reply.content}</p>
+                <p class="review-time">回复时间: ${new Date(review.seller_reply.created_at).toLocaleString('zh-CN')}</p>
+            </div>
+        `;
+    }
+    
+    container.innerHTML = `
+        <div class="review-detail-card">
+            <div class="review-detail-header">
+                <span class="rating-badge ${ratingTypeClass[review.rating_type]}">
+                    ${ratingTypeText[review.rating_type]}
+                </span>
+                <span class="review-stars">
+                    ${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}
+                </span>
+                <span class="review-time">${new Date(review.created_at).toLocaleString('zh-CN')}</span>
+            </div>
+            
+            ${review.content ? `<div class="review-detail-content"><p>${review.content}</p></div>` : ''}
+            
+            ${mediasHtml}
+            
+            ${additionalHtml}
+            
+            ${sellerReplyHtml}
+        </div>
+    `;
+}
+
+function previewReviewMedia(input) {
+    const files = Array.from(input.files);
+    const previewContainer = document.getElementById('review-media-preview');
+    
+    files.forEach((file, index) => {
+        if (reviewMediaFiles.length >= 9) {
+            showToast('最多只能上传9个文件');
+            return;
+        }
+        
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const isVideo = file.type.startsWith('video/');
+            const fileIndex = reviewMediaFiles.length;
+            reviewMediaFiles.push(file);
+            
+            const previewItem = document.createElement('div');
+            previewItem.className = 'media-preview-item';
+            previewItem.innerHTML = `
+                ${isVideo ? 
+                    `<video src="${e.target.result}" controls></video>` : 
+                    `<img src="${e.target.result}" alt="预览">`
+                }
+                <button type="button" class="remove-media-btn" onclick="removeReviewMedia(${fileIndex}, this)">×</button>
+            `;
+            previewContainer.appendChild(previewItem);
+        };
+        reader.readAsDataURL(file);
+    });
+    
+    input.value = '';
+}
+
+function removeReviewMedia(index, btn) {
+    reviewMediaFiles.splice(index, 1);
+    btn.parentElement.remove();
+    
+    const items = document.querySelectorAll('#review-media-preview .media-preview-item');
+    items.forEach((item, i) => {
+        const removeBtn = item.querySelector('.remove-media-btn');
+        removeBtn.setAttribute('onclick', `removeReviewMedia(${i}, this)`);
+    });
+}
+
+function previewAdditionalMedia(input) {
+    const files = Array.from(input.files);
+    const previewContainer = document.getElementById('additional-media-preview');
+    
+    files.forEach((file, index) => {
+        if (additionalMediaFiles.length >= 9) {
+            showToast('最多只能上传9个文件');
+            return;
+        }
+        
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const isVideo = file.type.startsWith('video/');
+            const fileIndex = additionalMediaFiles.length;
+            additionalMediaFiles.push(file);
+            
+            const previewItem = document.createElement('div');
+            previewItem.className = 'media-preview-item';
+            previewItem.innerHTML = `
+                ${isVideo ? 
+                    `<video src="${e.target.result}" controls></video>` : 
+                    `<img src="${e.target.result}" alt="预览">`
+                }
+                <button type="button" class="remove-media-btn" onclick="removeAdditionalMedia(${fileIndex}, this)">×</button>
+            `;
+            previewContainer.appendChild(previewItem);
+        };
+        reader.readAsDataURL(file);
+    });
+    
+    input.value = '';
+}
+
+function removeAdditionalMedia(index, btn) {
+    additionalMediaFiles.splice(index, 1);
+    btn.parentElement.remove();
+    
+    const items = document.querySelectorAll('#additional-media-preview .media-preview-item');
+    items.forEach((item, i) => {
+        const removeBtn = item.querySelector('.remove-media-btn');
+        removeBtn.setAttribute('onclick', `removeAdditionalMedia(${i}, this)`);
+    });
+}
+
+async function handleReviewSubmit(e) {
+    e.preventDefault();
+    
+    const orderId = document.getElementById('review-order-id').value;
+    const productId = document.getElementById('review-product-id').value;
+    
+    if (currentReviewRating === 0) {
+        showError('review-error', '请选择商品评分');
+        return;
+    }
+    
+    const activeTypeBtn = document.querySelector('#review-rating-type .rating-type-btn.active');
+    const ratingType = activeTypeBtn ? activeTypeBtn.dataset.type : 'good';
+    
+    const content = document.getElementById('review-content').value.trim();
+    const isAnonymous = document.getElementById('review-anonymous').checked ? 1 : 0;
+    
+    const formData = new FormData();
+    formData.append('order_id', orderId);
+    formData.append('product_id', productId);
+    formData.append('rating', currentReviewRating);
+    formData.append('rating_type', ratingType);
+    formData.append('content', content);
+    formData.append('is_anonymous', isAnonymous);
+    
+    reviewMediaFiles.forEach((file, index) => {
+        formData.append('medias', file);
+    });
+    
+    try {
+        const response = await fetch('/api/reviews', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('review');
+            showToast('评价提交成功！');
+            loadOrders(currentOrderFilter);
+        } else {
+            showError('review-error', data.error || '提交失败，请重试');
+        }
+    } catch (error) {
+        showError('review-error', '提交失败，请重试');
+    }
+}
+
+async function handleAdditionalReviewSubmit(e) {
+    e.preventDefault();
+    
+    const reviewId = document.getElementById('additional-review-id').value;
+    const content = document.getElementById('additional-review-content').value.trim();
+    
+    if (!content) {
+        showError('additional-review-error', '请输入追评内容');
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('content', content);
+    
+    if (currentServiceRating > 0) {
+        formData.append('service_rating', currentServiceRating);
+    }
+    if (currentLogisticsRating > 0) {
+        formData.append('logistics_rating', currentLogisticsRating);
+    }
+    
+    additionalMediaFiles.forEach((file, index) => {
+        formData.append('medias', file);
+    });
+    
+    try {
+        const response = await fetch(`/api/reviews/${reviewId}/additional`, {
+            method: 'POST',
+            body: formData
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('additional-review');
+            showToast('追评提交成功！');
+            loadOrders(currentOrderFilter);
+        } else {
+            showError('additional-review-error', data.error || '提交失败，请重试');
+        }
+    } catch (error) {
+        showError('additional-review-error', '提交失败，请重试');
+    }
+}
+
+let currentProductReviewFilter = 'all';
+let currentProductReviewPage = 1;
+const PRODUCT_REVIEW_LIMIT = 10;
+
+async function loadProductReviews(productId, filter = 'all', page = 1) {
+    currentProductReviewFilter = filter;
+    currentProductReviewPage = page;
+    
+    let url = `/api/products/${productId}/reviews?page=${page}&limit=${PRODUCT_REVIEW_LIMIT}`;
+    
+    if (filter === 'has_media') {
+        url += '&has_media=true';
+    } else if (filter === 'good') {
+        url += '&rating_type=good';
+    } else if (filter === 'medium') {
+        url += '&rating_type=medium';
+    } else if (filter === 'poor') {
+        url += '&rating_type=poor';
+    } else if (filter === 'additional') {
+        url += '&has_additional=true';
+    }
+    
+    try {
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        renderProductReviews(data.reviews);
+        renderProductReviewPagination(data.total, data.page, data.limit);
+    } catch (error) {
+        console.error('Load product reviews error:', error);
+    }
+}
+
+function renderProductReviews(reviews) {
+    const container = document.getElementById('product-reviews-list');
+    
+    if (!reviews || reviews.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">💬</div>
+                <p>暂无评价</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const ratingTypeText = {
+        'good': '好评',
+        'medium': '中评',
+        'poor': '差评'
+    };
+    
+    const ratingTypeClass = {
+        'good': 'rating-type-good',
+        'medium': 'rating-type-medium',
+        'poor': 'rating-type-poor'
+    };
+    
+    container.innerHTML = reviews.map(review => {
+        let mediasHtml = '';
+        if (review.medias && review.medias.length > 0) {
+            mediasHtml = `
+                <div class="review-medias">
+                    <div class="media-grid">
+                        ${review.medias.map(media => {
+                            const isVideo = media.media_type === 'video';
+                            return `
+                                <div class="media-item">
+                                    ${isVideo ? 
+                                        `<video src="${media.media_url}" controls></video>` : 
+                                        `<img src="${media.media_url}" alt="评价图片">`
+                                    }
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        let additionalHtml = '';
+        if (review.additional_review) {
+            const ar = review.additional_review;
+            let additionalMediasHtml = '';
+            if (ar.medias && ar.medias.length > 0) {
+                additionalMediasHtml = `
+                    <div class="additional-medias">
+                        <div class="media-grid">
+                            ${ar.medias.map(media => {
+                                const isVideo = media.media_type === 'video';
+                                return `
+                                    <div class="media-item">
+                                        ${isVideo ? 
+                                            `<video src="${media.media_url}" controls></video>` : 
+                                            `<img src="${media.media_url}" alt="追评图片">`
+                                        }
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                `;
+            }
+            
+            additionalHtml = `
+                <div class="additional-review-section">
+                    <div class="additional-review-header">
+                        <span class="additional-badge">追评</span>
+                    </div>
+                    <p class="additional-content">${ar.content || '无追评内容'}</p>
+                    ${ar.service_rating ? `<p class="additional-rating">商家服务: ${ar.service_rating}星</p>` : ''}
+                    ${ar.logistics_rating ? `<p class="additional-rating">物流速度: ${ar.logistics_rating}星</p>` : ''}
+                    ${additionalMediasHtml}
+                    <p class="review-time">追评时间: ${new Date(ar.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        }
+        
+        let sellerReplyHtml = '';
+        if (review.seller_reply) {
+            sellerReplyHtml = `
+                <div class="seller-reply-section">
+                    <div class="reply-header">
+                        <span class="reply-badge">商家回复</span>
+                    </div>
+                    <p class="reply-content">${review.seller_reply.content}</p>
+                    <p class="review-time">回复时间: ${new Date(review.seller_reply.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        }
+        
+        return `
+            <div class="review-card">
+                <div class="review-header">
+                    <div class="review-user-info">
+                        <div class="user-avatar">${review.is_anonymous ? '匿名用户' : (review.user_name ? review.user_name.charAt(0).toUpperCase() : 'U')}</div>
+                        <div class="user-detail">
+                            <span class="user-name">${review.is_anonymous ? '匿名用户' : (review.user_name || '用户')}</span>
+                            <span class="review-time">${new Date(review.created_at).toLocaleString('zh-CN')}</span>
+                        </div>
+                    </div>
+                    <div class="review-rating-info">
+                        <span class="rating-badge ${ratingTypeClass[review.rating_type]}">
+                            ${ratingTypeText[review.rating_type]}
+                        </span>
+                        <span class="review-stars">
+                            ${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}
+                        </span>
+                    </div>
+                </div>
+                
+                ${review.content ? `<div class="review-content"><p>${review.content}</p></div>` : ''}
+                
+                ${mediasHtml}
+                
+                ${additionalHtml}
+                
+                ${sellerReplyHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+function renderProductReviewPagination(total, currentPage, limit) {
+    const container = document.getElementById('product-reviews-pagination');
+    const totalPages = Math.ceil(total / limit);
+    
+    if (totalPages <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    let paginationHtml = '<div class="pagination">';
+    
+    if (currentPage > 1) {
+        paginationHtml += `<button class="page-btn" onclick="loadProductReviews(currentProductId, '${currentProductReviewFilter}', ${currentPage - 1})">上一页</button>`;
+    }
+    
+    for (let i = 1; i <= totalPages; i++) {
+        if (i === currentPage) {
+            paginationHtml += `<button class="page-btn active">${i}</button>`;
+        } else {
+            paginationHtml += `<button class="page-btn" onclick="loadProductReviews(currentProductId, '${currentProductReviewFilter}', ${i})">${i}</button>`;
+        }
+    }
+    
+    if (currentPage < totalPages) {
+        paginationHtml += `<button class="page-btn" onclick="loadProductReviews(currentProductId, '${currentProductReviewFilter}', ${currentPage + 1})">下一页</button>`;
+    }
+    
+    paginationHtml += '</div>';
+    container.innerHTML = paginationHtml;
+}
+
+function filterProductReviews(filter) {
+    const buttons = document.querySelectorAll('.review-filter-tabs .filter-tab');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    loadProductReviews(currentProductId, filter, 1);
+}
+
+let currentSellerReviewFilter = 'all';
+let currentSellerReviewPage = 1;
+const SELLER_REVIEW_LIMIT = 10;
+
+async function loadSellerReviews(filter = 'all', page = 1) {
+    currentSellerReviewFilter = filter;
+    currentSellerReviewPage = page;
+    
+    let url = `/api/seller/reviews?page=${page}&limit=${SELLER_REVIEW_LIMIT}`;
+    
+    if (filter === 'has_media') {
+        url += '&has_media=true';
+    } else if (filter === 'good') {
+        url += '&rating_type=good';
+    } else if (filter === 'medium') {
+        url += '&rating_type=medium';
+    } else if (filter === 'poor') {
+        url += '&rating_type=poor';
+    } else if (filter === 'has_reply') {
+        url += '&has_reply=true';
+    } else if (filter === 'no_reply') {
+        url += '&has_reply=false';
+    }
+    
+    try {
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        renderSellerReviews(data.reviews);
+        renderSellerReviewPagination(data.total, data.page, data.limit);
+    } catch (error) {
+        console.error('Load seller reviews error:', error);
+    }
+}
+
+function renderSellerReviews(reviews) {
+    const container = document.getElementById('seller-reviews-container');
+    
+    if (!reviews || reviews.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">💬</div>
+                <p>暂无评价</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const ratingTypeText = {
+        'good': '好评',
+        'medium': '中评',
+        'poor': '差评'
+    };
+    
+    const ratingTypeClass = {
+        'good': 'rating-type-good',
+        'medium': 'rating-type-medium',
+        'poor': 'rating-type-poor'
+    };
+    
+    container.innerHTML = reviews.map(review => {
+        let mediasHtml = '';
+        if (review.medias && review.medias.length > 0) {
+            mediasHtml = `
+                <div class="review-medias">
+                    <div class="media-grid">
+                        ${review.medias.map(media => {
+                            const isVideo = media.media_type === 'video';
+                            return `
+                                <div class="media-item">
+                                    ${isVideo ? 
+                                        `<video src="${media.media_url}" controls></video>` : 
+                                        `<img src="${media.media_url}" alt="评价图片">`
+                                    }
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        let additionalHtml = '';
+        if (review.additional_review) {
+            const ar = review.additional_review;
+            additionalHtml = `
+                <div class="additional-review-section">
+                    <div class="additional-review-header">
+                        <span class="additional-badge">追评</span>
+                    </div>
+                    <p class="additional-content">${ar.content || '无追评内容'}</p>
+                    ${ar.service_rating ? `<p class="additional-rating">商家服务: ${ar.service_rating}星</p>` : ''}
+                    ${ar.logistics_rating ? `<p class="additional-rating">物流速度: ${ar.logistics_rating}星</p>` : ''}
+                    <p class="review-time">追评时间: ${new Date(ar.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        }
+        
+        let sellerReplyHtml = '';
+        let replyActionHtml = '';
+        if (review.seller_reply) {
+            sellerReplyHtml = `
+                <div class="seller-reply-section">
+                    <div class="reply-header">
+                        <span class="reply-badge">已回复</span>
+                    </div>
+                    <p class="reply-content">${review.seller_reply.content}</p>
+                    <p class="review-time">回复时间: ${new Date(review.seller_reply.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        } else {
+            replyActionHtml = `
+                <div class="review-actions">
+                    <button class="btn btn-primary btn-small" onclick="openSellerReplyModal(${review.id})">回复评价</button>
+                </div>
+            `;
+        }
+        
+        return `
+            <div class="review-card">
+                <div class="review-header">
+                    <div class="review-user-info">
+                        <div class="user-avatar">${review.is_anonymous ? '匿名' : (review.user_name ? review.user_name.charAt(0).toUpperCase() : 'U')}</div>
+                        <div class="user-detail">
+                            <span class="user-name">${review.is_anonymous ? '匿名用户' : (review.user_name || '用户')}</span>
+                            <span class="review-time">${new Date(review.created_at).toLocaleString('zh-CN')}</span>
+                        </div>
+                    </div>
+                    <div class="review-rating-info">
+                        <span class="rating-badge ${ratingTypeClass[review.rating_type]}">
+                            ${ratingTypeText[review.rating_type]}
+                        </span>
+                        <span class="review-stars">
+                            ${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}
+                        </span>
+                    </div>
+                </div>
+                
+                <div class="review-product-info">
+                    <span class="product-name">商品: ${review.product_name || '未知商品'}</span>
+                    <span class="order-id">订单号: #${review.order_id}</span>
+                </div>
+                
+                ${review.content ? `<div class="review-content"><p>${review.content}</p></div>` : ''}
+                
+                ${mediasHtml}
+                
+                ${additionalHtml}
+                
+                ${sellerReplyHtml}
+                
+                ${replyActionHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+function renderSellerReviewPagination(total, currentPage, limit) {
+    const container = document.getElementById('seller-reviews-pagination');
+    const totalPages = Math.ceil(total / limit);
+    
+    if (totalPages <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    let paginationHtml = '<div class="pagination">';
+    
+    if (currentPage > 1) {
+        paginationHtml += `<button class="page-btn" onclick="loadSellerReviews('${currentSellerReviewFilter}', ${currentPage - 1})">上一页</button>`;
+    }
+    
+    for (let i = 1; i <= totalPages; i++) {
+        if (i === currentPage) {
+            paginationHtml += `<button class="page-btn active">${i}</button>`;
+        } else {
+            paginationHtml += `<button class="page-btn" onclick="loadSellerReviews('${currentSellerReviewFilter}', ${i})">${i}</button>`;
+        }
+    }
+    
+    if (currentPage < totalPages) {
+        paginationHtml += `<button class="page-btn" onclick="loadSellerReviews('${currentSellerReviewFilter}', ${currentPage + 1})">下一页</button>`;
+    }
+    
+    paginationHtml += '</div>';
+    container.innerHTML = paginationHtml;
+}
+
+function filterSellerReviews(filter) {
+    const buttons = document.querySelectorAll('#seller-reviews-section .filter-tab');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    loadSellerReviews(filter, 1);
+}
+
+function openSellerReplyModal(reviewId) {
+    document.getElementById('seller-reply-review-id').value = reviewId;
+    document.getElementById('seller-reply-content').value = '';
+    document.getElementById('seller-reply-error').style.display = 'none';
+    
+    showModal('seller-reply');
+}
+
+async function handleSellerReply(e) {
+    e.preventDefault();
+    
+    const reviewId = document.getElementById('seller-reply-review-id').value;
+    const content = document.getElementById('seller-reply-content').value.trim();
+    
+    if (!content) {
+        showError('seller-reply-error', '请输入回复内容');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/seller/reviews/${reviewId}/reply`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('seller-reply');
+            showToast('回复成功！');
+            loadSellerReviews(currentSellerReviewFilter, currentSellerReviewPage);
+        } else {
+            showError('seller-reply-error', data.error || '回复失败，请重试');
+        }
+    } catch (error) {
+        showError('seller-reply-error', '回复失败，请重试');
+    }
+}
 

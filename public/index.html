@@ -150,6 +150,7 @@
             <div class="admin-nav">
                 <button class="admin-tab active" onclick="switchSellerTab('products')">商品管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('orders')">订单管理</button>
+                <button class="admin-tab" onclick="switchSellerTab('reviews')">评价管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('coupons')">优惠券管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('shop-info')">店铺信息</button>
             </div>
@@ -174,6 +175,21 @@
                     <button class="filter-btn" onclick="filterSellerOrders('refunded')">已退款</button>
                 </div>
                 <div id="seller-orders-container"></div>
+            </div>
+            
+            <div id="seller-reviews-section" style="display: none;">
+                <h2 class="page-title">评价管理</h2>
+                <div class="review-filter-tabs">
+                    <button class="filter-tab active" onclick="filterSellerReviews('all')">全部</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('good')">好评</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('medium')">中评</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('poor')">差评</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('has_media')">有图/视频</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('no_reply')">待回复</button>
+                    <button class="filter-tab" onclick="filterSellerReviews('has_reply')">已回复</button>
+                </div>
+                <div id="seller-reviews-container" class="reviews-list"></div>
+                <div id="seller-reviews-pagination" class="pagination-container"></div>
             </div>
             
             <div id="seller-coupons-section" style="display: none;">
@@ -268,8 +284,8 @@
         </div>
     </div>
 
-    <div id="product-modal" class="modal" style="display: none;">
-        <div class="modal-content modal-large">
+    <div id="product-modal" class="modal modal-extra-large" style="display: none;">
+        <div class="modal-content modal-extra-large">
             <span class="close-modal" onclick="hideModal('product')">&times;</span>
             <div class="product-detail">
                 <img id="detail-image" src="" alt="">
@@ -294,6 +310,27 @@
                             💡 请先<a href="#" onclick="hideModal('product'); showModal('login');">登录</a>后购买
                         </p>
                     </div>
+                </div>
+            </div>
+            
+            <div class="product-reviews-section">
+                <h4>商品评价</h4>
+                <div id="review-stats" class="review-stats">
+                </div>
+                
+                <div class="review-filter-tabs">
+                    <button class="filter-tab active" onclick="filterProductReviews('all')">全部</button>
+                    <button class="filter-tab" onclick="filterProductReviews('has_media')">有图/视频</button>
+                    <button class="filter-tab" onclick="filterProductReviews('good')">好评</button>
+                    <button class="filter-tab" onclick="filterProductReviews('medium')">中评</button>
+                    <button class="filter-tab" onclick="filterProductReviews('poor')">差评</button>
+                    <button class="filter-tab" onclick="filterProductReviews('additional')">追评</button>
+                </div>
+                
+                <div id="product-reviews-list" class="reviews-list">
+                </div>
+                
+                <div id="product-reviews-pagination" class="pagination-container">
                 </div>
             </div>
         </div>
@@ -714,6 +751,153 @@
                     <button class="btn btn-primary" onclick="approveApplication()">通过</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <div id="review-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('review')">&times;</span>
+            <h3>发表评价</h3>
+            <div class="review-product-info" id="review-product-info"></div>
+            <form id="review-form" class="form" enctype="multipart/form-data">
+                <input type="hidden" id="review-order-id">
+                <input type="hidden" id="review-product-id">
+                
+                <div class="form-group">
+                    <label>商品评分 *</label>
+                    <div class="rating-stars" id="review-rating">
+                        <span class="star" data-rating="1">★</span>
+                        <span class="star" data-rating="2">★</span>
+                        <span class="star" data-rating="3">★</span>
+                        <span class="star" data-rating="4">★</span>
+                        <span class="star" data-rating="5">★</span>
+                    </div>
+                    <div id="review-rating-display" style="margin-top: 5px; color: #667eea; font-weight: 500;"></div>
+                </div>
+                
+                <div class="form-group">
+                    <label>评价类型</label>
+                    <div class="rating-type-btns" id="review-rating-type">
+                        <button type="button" class="rating-type-btn" data-type="good">好评</button>
+                        <button type="button" class="rating-type-btn" data-type="medium">中评</button>
+                        <button type="button" class="rating-type-btn" data-type="poor">差评</button>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>评价内容</label>
+                    <textarea id="review-content" rows="4" placeholder="请输入您对商品的评价..."></textarea>
+                </div>
+                
+                <div class="form-group">
+                    <label>上传图片/视频 (最多9张)</label>
+                    <div class="media-upload-area" id="review-media-area">
+                        <label class="upload-media-label">
+                            <input type="file" id="review-media-input" multiple accept="image/*,video/*" onchange="previewReviewMedia(this)">
+                            <div class="upload-placeholder">
+                                <span class="upload-icon">+</span>
+                                <span>添加图片/视频</span>
+                            </div>
+                        </label>
+                        <div id="review-media-preview" class="media-preview-container"></div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="review-anonymous"> 匿名评价
+                    </label>
+                </div>
+                
+                <div id="review-error" class="error-msg" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary btn-block">提交评价</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="additional-review-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('additional-review')">&times;</span>
+            <h3>发表追评</h3>
+            <form id="additional-review-form" class="form" enctype="multipart/form-data">
+                <input type="hidden" id="additional-review-id">
+                
+                <div class="form-group">
+                    <label>追评内容 *</label>
+                    <textarea id="additional-review-content" rows="4" placeholder="请输入您的追评内容..."></textarea>
+                </div>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>商家服务评分</label>
+                        <div class="rating-stars" id="service-rating">
+                            <span class="star" data-rating="1">★</span>
+                            <span class="star" data-rating="2">★</span>
+                            <span class="star" data-rating="3">★</span>
+                            <span class="star" data-rating="4">★</span>
+                            <span class="star" data-rating="5">★</span>
+                        </div>
+                        <div id="service-rating-display" style="margin-top: 5px; color: #667eea; font-weight: 500;"></div>
+                    </div>
+                    <div class="form-group">
+                        <label>物流速度评分</label>
+                        <div class="rating-stars" id="logistics-rating">
+                            <span class="star" data-rating="1">★</span>
+                            <span class="star" data-rating="2">★</span>
+                            <span class="star" data-rating="3">★</span>
+                            <span class="star" data-rating="4">★</span>
+                            <span class="star" data-rating="5">★</span>
+                        </div>
+                        <div id="logistics-rating-display" style="margin-top: 5px; color: #667eea; font-weight: 500;"></div>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>上传图片/视频 (最多9张)</label>
+                    <div class="media-upload-area" id="additional-media-area">
+                        <label class="upload-media-label">
+                            <input type="file" id="additional-media-input" multiple accept="image/*,video/*" onchange="previewAdditionalMedia(this)">
+                            <div class="upload-placeholder">
+                                <span class="upload-icon">+</span>
+                                <span>添加图片/视频</span>
+                            </div>
+                        </label>
+                        <div id="additional-media-preview" class="media-preview-container"></div>
+                    </div>
+                </div>
+                
+                <div id="additional-review-error" class="error-msg" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary btn-block">提交追评</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="view-review-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('view-review')">&times;</span>
+            <h3>评价详情</h3>
+            <div id="view-review-content"></div>
+        </div>
+    </div>
+
+    <div id="seller-reply-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('seller-reply')">&times;</span>
+            <h3>回复评价</h3>
+            <form id="seller-reply-form" class="form">
+                <input type="hidden" id="seller-reply-review-id">
+                
+                <div class="form-group">
+                    <label>回复内容 *</label>
+                    <textarea id="seller-reply-content" rows="4" placeholder="请输入您的回复内容..."></textarea>
+                </div>
+                
+                <div id="seller-reply-error" class="error-msg" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary btn-block">提交回复</button>
+            </form>
         </div>
     </div>
 

@@ -42,6 +42,31 @@ const upload = multer({
     }
 });
 
+const reviewMediaUpload = multer({
+    storage: multer.diskStorage({
+        destination: (req, file, cb) => {
+            cb(null, uploadDir);
+        },
+        filename: (req, file, cb) => {
+            const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+            const ext = path.extname(file.originalname);
+            cb(null, `review-${uniqueSuffix}${ext}`);
+        }
+    }),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const allowedTypes = /jpeg|jpg|png|gif|webp|mp4|mov|avi|webm/;
+        const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
+        const mimetype = /image\/(jpeg|png|gif|webp)|video\/(mp4|mov|avi|webm)/.test(file.mimetype);
+        
+        if (mimetype && extname) {
+            return cb(null, true);
+        } else {
+            cb(new Error('只支持图片和视频文件'));
+        }
+    }
+});
+
 app.use(bodyParser.json());
 app.use(bodyParser.urlencoded({ extended: true }));
 
@@ -1713,6 +1738,547 @@ app.get('/api/shops/:id', async (req, res) => {
     } catch (error) {
         console.error('Get shop error:', error);
         res.status(500).json({ error: '获取店铺信息失败' });
+    }
+});
+
+function getRatingType(rating) {
+    if (rating >= 4) return 'good';
+    if (rating >= 2) return 'medium';
+    return 'poor';
+}
+
+app.post('/api/reviews', isAuthenticated, reviewMediaUpload.array('medias', 9), async (req, res) => {
+    const { order_id, rating, content, is_anonymous } = req.body;
+    
+    if (!order_id || !rating) {
+        return res.status(400).json({ error: '订单ID和评分是必填项' });
+    }
+    
+    const ratingNum = parseInt(rating);
+    if (ratingNum < 1 || ratingNum > 5) {
+        return res.status(400).json({ error: '评分必须在1-5星之间' });
+    }
+    
+    try {
+        const order = await getQuery(`
+            SELECT o.*, p.shop_id, p.id as product_id
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ? AND o.user_id = ?
+        `, [order_id, req.session.userId]);
+        
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+        
+        if (order.status !== 'delivered') {
+            return res.status(400).json({ error: '只有已完成的订单才能评价' });
+        }
+        
+        if (order.has_reviewed === 1) {
+            return res.status(400).json({ error: '该订单已评价过了' });
+        }
+        
+        const ratingType = getRatingType(ratingNum);
+        
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            const result = await runQuery(`
+                INSERT INTO reviews (order_id, user_id, product_id, shop_id, rating, rating_type, content, is_anonymous)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `, [
+                order_id,
+                req.session.userId,
+                order.product_id,
+                order.shop_id || 0,
+                ratingNum,
+                ratingType,
+                content || '',
+                is_anonymous ? 1 : 0
+            ]);
+            
+            const reviewId = result.lastID;
+            
+            if (req.files && req.files.length > 0) {
+                for (let i = 0; i < req.files.length; i++) {
+                    const file = req.files[i];
+                    const mediaType = file.mimetype.startsWith('image') ? 'image' : 'video';
+                    const mediaUrl = `/uploads/${file.filename}`;
+                    
+                    await runQuery(`
+                        INSERT INTO review_medias (review_id, media_type, media_url, media_order)
+                        VALUES (?, ?, ?, ?)
+                    `, [reviewId, mediaType, mediaUrl, i]);
+                }
+            }
+            
+            await runQuery(`
+                UPDATE orders SET has_reviewed = 1 WHERE id = ?
+            `, [order_id]);
+            
+            await runQuery('COMMIT');
+            
+            res.json({ success: true, review_id: reviewId, message: '评价提交成功' });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Submit review error:', error);
+        res.status(500).json({ error: '提交评价失败' });
+    }
+});
+
+app.get('/api/orders/:id/review-status', isAuthenticated, async (req, res) => {
+    const orderId = req.params.id;
+    
+    try {
+        const order = await getQuery(`
+            SELECT o.id, o.status, o.has_reviewed, o.has_additional_reviewed,
+                   r.id as review_id, r.has_additional_review
+            FROM orders o
+            LEFT JOIN reviews r ON o.id = r.order_id
+            WHERE o.id = ? AND o.user_id = ?
+        `, [orderId, req.session.userId]);
+        
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+        
+        res.json({
+            order_id: order.id,
+            status: order.status,
+            can_review: order.status === 'delivered' && order.has_reviewed !== 1,
+            has_reviewed: order.has_reviewed === 1,
+            review_id: order.review_id,
+            can_additional_review: order.has_reviewed === 1 && order.has_additional_review !== 1,
+            has_additional_review: order.has_additional_review === 1
+        });
+    } catch (error) {
+        console.error('Get review status error:', error);
+        res.status(500).json({ error: '获取评价状态失败' });
+    }
+});
+
+app.post('/api/reviews/:id/additional', isAuthenticated, reviewMediaUpload.array('medias', 9), async (req, res) => {
+    const reviewId = req.params.id;
+    const { content, service_rating, logistics_rating } = req.body;
+    
+    if (!content || !content.trim()) {
+        return res.status(400).json({ error: '追评内容是必填项' });
+    }
+    
+    try {
+        const review = await getQuery(`
+            SELECT r.*, o.order_id
+            FROM reviews r
+            JOIN orders o ON r.order_id = o.id
+            WHERE r.id = ? AND r.user_id = ?
+        `, [reviewId, req.session.userId]);
+        
+        if (!review) {
+            return res.status(404).json({ error: '评价不存在' });
+        }
+        
+        if (review.has_additional_review === 1) {
+            return res.status(400).json({ error: '该评价已追评过了' });
+        }
+        
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            const result = await runQuery(`
+                INSERT INTO additional_reviews (review_id, user_id, content, service_rating, logistics_rating)
+                VALUES (?, ?, ?, ?, ?)
+            `, [
+                reviewId,
+                req.session.userId,
+                content,
+                service_rating ? parseInt(service_rating) : null,
+                logistics_rating ? parseInt(logistics_rating) : null
+            ]);
+            
+            const additionalReviewId = result.lastID;
+            
+            if (req.files && req.files.length > 0) {
+                for (let i = 0; i < req.files.length; i++) {
+                    const file = req.files[i];
+                    const mediaType = file.mimetype.startsWith('image') ? 'image' : 'video';
+                    const mediaUrl = `/uploads/${file.filename}`;
+                    
+                    await runQuery(`
+                        INSERT INTO additional_review_medias (additional_review_id, media_type, media_url, media_order)
+                        VALUES (?, ?, ?, ?)
+                    `, [additionalReviewId, mediaType, mediaUrl, i]);
+                }
+            }
+            
+            await runQuery(`
+                UPDATE reviews SET has_additional_review = 1 WHERE id = ?
+            `, [reviewId]);
+            
+            await runQuery(`
+                UPDATE orders SET has_additional_reviewed = 1 WHERE id = ?
+            `, [review.order_id]);
+            
+            await runQuery('COMMIT');
+            
+            res.json({ 
+                success: true, 
+                additional_review_id: additionalReviewId, 
+                message: '追评提交成功' 
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Submit additional review error:', error);
+        res.status(500).json({ error: '提交追评失败' });
+    }
+});
+
+app.get('/api/products/:id/reviews/stats', async (req, res) => {
+    const productId = req.params.id;
+    
+    try {
+        const stats = await getQuery(`
+            SELECT 
+                COUNT(*) as total_reviews,
+                AVG(rating) as average_rating,
+                SUM(CASE WHEN rating_type = 'good' THEN 1 ELSE 0 END) as good_count,
+                SUM(CASE WHEN rating_type = 'medium' THEN 1 ELSE 0 END) as medium_count,
+                SUM(CASE WHEN rating_type = 'poor' THEN 1 ELSE 0 END) as poor_count,
+                SUM(CASE WHEN has_additional_review = 1 THEN 1 ELSE 0 END) as additional_count,
+                SUM(CASE WHEN EXISTS (SELECT 1 FROM review_medias rm WHERE rm.review_id = r.id) THEN 1 ELSE 0 END) as with_media_count
+            FROM reviews r
+            WHERE r.product_id = ?
+        `, [productId]);
+        
+        const total = stats.total_reviews || 0;
+        
+        res.json({
+            total_reviews: total,
+            average_rating: stats.average_rating ? parseFloat(stats.average_rating.toFixed(1)) : 0,
+            good_count: stats.good_count || 0,
+            good_percent: total > 0 ? Math.round((stats.good_count / total) * 100) : 0,
+            medium_count: stats.medium_count || 0,
+            medium_percent: total > 0 ? Math.round((stats.medium_count / total) * 100) : 0,
+            poor_count: stats.poor_count || 0,
+            poor_percent: total > 0 ? Math.round((stats.poor_count / total) * 100) : 0,
+            additional_count: stats.additional_count || 0,
+            with_media_count: stats.with_media_count || 0
+        });
+    } catch (error) {
+        console.error('Get review stats error:', error);
+        res.status(500).json({ error: '获取评价统计失败' });
+    }
+});
+
+app.get('/api/products/:id/reviews', async (req, res) => {
+    const productId = req.params.id;
+    const { rating_type, has_media, has_additional, page = 1, limit = 10 } = req.query;
+    
+    try {
+        let sql = `
+            SELECT 
+                r.*,
+                u.username,
+                p.name as product_name,
+                p.image as product_image,
+                s.name as shop_name,
+                ar.content as additional_content,
+                ar.created_at as additional_created_at,
+                ar.service_rating,
+                ar.logistics_rating,
+                sr.content as seller_reply,
+                sr.created_at as seller_reply_at
+            FROM reviews r
+            JOIN users u ON r.user_id = u.id
+            JOIN products p ON r.product_id = p.id
+            LEFT JOIN shops s ON r.shop_id = s.id
+            LEFT JOIN additional_reviews ar ON r.id = ar.review_id
+            LEFT JOIN seller_replies sr ON r.id = sr.review_id
+            WHERE r.product_id = ?
+        `;
+        let params = [productId];
+        let countSql = `
+            SELECT COUNT(*) as total
+            FROM reviews r
+            WHERE r.product_id = ?
+        `;
+        let countParams = [productId];
+        
+        if (rating_type && rating_type !== 'all') {
+            sql += ' AND r.rating_type = ?';
+            countSql += ' AND r.rating_type = ?';
+            params.push(rating_type);
+            countParams.push(rating_type);
+        }
+        
+        if (has_media === 'true') {
+            sql += ' AND EXISTS (SELECT 1 FROM review_medias rm WHERE rm.review_id = r.id)';
+            countSql += ' AND EXISTS (SELECT 1 FROM review_medias rm WHERE rm.review_id = r.id)';
+        }
+        
+        if (has_additional === 'true') {
+            sql += ' AND r.has_additional_review = 1';
+            countSql += ' AND r.has_additional_review = 1';
+        }
+        
+        const countResult = await getQuery(countSql, countParams);
+        const total = countResult.total || 0;
+        
+        sql += ' ORDER BY r.created_at DESC';
+        
+        const pageNum = parseInt(page);
+        const limitNum = parseInt(limit);
+        const offset = (pageNum - 1) * limitNum;
+        
+        sql += ' LIMIT ? OFFSET ?';
+        params.push(limitNum, offset);
+        
+        const reviews = await allQuery(sql, params);
+        
+        for (const review of reviews) {
+            const medias = await allQuery(`
+                SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
+            `, [review.id]);
+            review.medias = medias;
+            
+            if (review.has_additional_review) {
+                const additionalMedias = await allQuery(`
+                    SELECT arm.*
+                    FROM additional_review_medias arm
+                    JOIN additional_reviews ar ON arm.additional_review_id = ar.id
+                    WHERE ar.review_id = ?
+                    ORDER BY arm.media_order
+                `, [review.id]);
+                review.additional_medias = additionalMedias;
+            }
+        }
+        
+        res.json({
+            reviews,
+            pagination: {
+                page: pageNum,
+                limit: limitNum,
+                total,
+                total_pages: Math.ceil(total / limitNum)
+            }
+        });
+    } catch (error) {
+        console.error('Get product reviews error:', error);
+        res.status(500).json({ error: '获取商品评价失败' });
+    }
+});
+
+app.get('/api/seller/reviews', isSeller, async (req, res) => {
+    const { rating_type, has_media, has_additional, has_reply, keyword, page = 1, limit = 10 } = req.query;
+    
+    try {
+        let sql = `
+            SELECT 
+                r.*,
+                u.username,
+                p.name as product_name,
+                p.image as product_image,
+                o.id as order_id,
+                o.total_price as order_amount,
+                ar.content as additional_content,
+                ar.created_at as additional_created_at,
+                ar.service_rating,
+                ar.logistics_rating,
+                sr.content as seller_reply,
+                sr.created_at as seller_reply_at
+            FROM reviews r
+            JOIN users u ON r.user_id = u.id
+            JOIN products p ON r.product_id = p.id
+            JOIN orders o ON r.order_id = o.id
+            LEFT JOIN additional_reviews ar ON r.id = ar.review_id
+            LEFT JOIN seller_replies sr ON r.id = sr.review_id
+            WHERE r.shop_id = ?
+        `;
+        let params = [req.shopId];
+        let countSql = `
+            SELECT COUNT(*) as total
+            FROM reviews r
+            WHERE r.shop_id = ?
+        `;
+        let countParams = [req.shopId];
+        
+        if (rating_type && rating_type !== 'all') {
+            sql += ' AND r.rating_type = ?';
+            countSql += ' AND r.rating_type = ?';
+            params.push(rating_type);
+            countParams.push(rating_type);
+        }
+        
+        if (has_media === 'true') {
+            sql += ' AND EXISTS (SELECT 1 FROM review_medias rm WHERE rm.review_id = r.id)';
+            countSql += ' AND EXISTS (SELECT 1 FROM review_medias rm WHERE rm.review_id = r.id)';
+        }
+        
+        if (has_additional === 'true') {
+            sql += ' AND r.has_additional_review = 1';
+            countSql += ' AND r.has_additional_review = 1';
+        }
+        
+        if (has_reply === 'true') {
+            sql += ' AND EXISTS (SELECT 1 FROM seller_replies sr WHERE sr.review_id = r.id)';
+            countSql += ' AND EXISTS (SELECT 1 FROM seller_replies sr WHERE sr.review_id = r.id)';
+        } else if (has_reply === 'false') {
+            sql += ' AND NOT EXISTS (SELECT 1 FROM seller_replies sr WHERE sr.review_id = r.id)';
+            countSql += ' AND NOT EXISTS (SELECT 1 FROM seller_replies sr WHERE sr.review_id = r.id)';
+        }
+        
+        if (keyword) {
+            const keywordParam = `%${keyword}%`;
+            sql += ' AND (u.username LIKE ? OR p.name LIKE ? OR r.content LIKE ?)';
+            countSql += ' AND (u.username LIKE ? OR p.name LIKE ? OR r.content LIKE ?)';
+            params.push(keywordParam, keywordParam, keywordParam);
+            countParams.push(keywordParam, keywordParam, keywordParam);
+        }
+        
+        const countResult = await getQuery(countSql, countParams);
+        const total = countResult.total || 0;
+        
+        sql += ' ORDER BY r.created_at DESC';
+        
+        const pageNum = parseInt(page);
+        const limitNum = parseInt(limit);
+        const offset = (pageNum - 1) * limitNum;
+        
+        sql += ' LIMIT ? OFFSET ?';
+        params.push(limitNum, offset);
+        
+        const reviews = await allQuery(sql, params);
+        
+        for (const review of reviews) {
+            const medias = await allQuery(`
+                SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
+            `, [review.id]);
+            review.medias = medias;
+            
+            if (review.has_additional_review) {
+                const additionalMedias = await allQuery(`
+                    SELECT arm.*
+                    FROM additional_review_medias arm
+                    JOIN additional_reviews ar ON arm.additional_review_id = ar.id
+                    WHERE ar.review_id = ?
+                    ORDER BY arm.media_order
+                `, [review.id]);
+                review.additional_medias = additionalMedias;
+            }
+        }
+        
+        res.json({
+            reviews,
+            pagination: {
+                page: pageNum,
+                limit: limitNum,
+                total,
+                total_pages: Math.ceil(total / limitNum)
+            }
+        });
+    } catch (error) {
+        console.error('Get seller reviews error:', error);
+        res.status(500).json({ error: '获取商家评价失败' });
+    }
+});
+
+app.post('/api/seller/reviews/:id/reply', isSeller, async (req, res) => {
+    const reviewId = req.params.id;
+    const { content } = req.body;
+    
+    if (!content || !content.trim()) {
+        return res.status(400).json({ error: '回复内容是必填项' });
+    }
+    
+    try {
+        const review = await getQuery(`
+            SELECT r.* FROM reviews r WHERE r.id = ? AND r.shop_id = ?
+        `, [reviewId, req.shopId]);
+        
+        if (!review) {
+            return res.status(404).json({ error: '评价不存在或不属于您的店铺' });
+        }
+        
+        const existingReply = await getQuery(`
+            SELECT * FROM seller_replies WHERE review_id = ?
+        `, [reviewId]);
+        
+        if (existingReply) {
+            return res.status(400).json({ error: '该评价已回复过了' });
+        }
+        
+        const result = await runQuery(`
+            INSERT INTO seller_replies (review_id, shop_id, content)
+            VALUES (?, ?, ?)
+        `, [reviewId, req.shopId, content]);
+        
+        res.json({ 
+            success: true, 
+            reply_id: result.lastID, 
+            message: '回复成功' 
+        });
+    } catch (error) {
+        console.error('Reply review error:', error);
+        res.status(500).json({ error: '回复评价失败' });
+    }
+});
+
+app.get('/api/reviews/:id', async (req, res) => {
+    const reviewId = req.params.id;
+    
+    try {
+        const review = await getQuery(`
+            SELECT 
+                r.*,
+                u.username,
+                p.name as product_name,
+                p.image as product_image,
+                s.name as shop_name,
+                ar.content as additional_content,
+                ar.created_at as additional_created_at,
+                ar.service_rating,
+                ar.logistics_rating,
+                sr.content as seller_reply,
+                sr.created_at as seller_reply_at
+            FROM reviews r
+            JOIN users u ON r.user_id = u.id
+            JOIN products p ON r.product_id = p.id
+            LEFT JOIN shops s ON r.shop_id = s.id
+            LEFT JOIN additional_reviews ar ON r.id = ar.review_id
+            LEFT JOIN seller_replies sr ON r.id = sr.review_id
+            WHERE r.id = ?
+        `, [reviewId]);
+        
+        if (!review) {
+            return res.status(404).json({ error: '评价不存在' });
+        }
+        
+        const medias = await allQuery(`
+            SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
+        `, [reviewId]);
+        review.medias = medias;
+        
+        if (review.has_additional_review) {
+            const additionalMedias = await allQuery(`
+                SELECT arm.*
+                FROM additional_review_medias arm
+                JOIN additional_reviews ar ON arm.additional_review_id = ar.id
+                WHERE ar.review_id = ?
+                ORDER BY arm.media_order
+            `, [reviewId]);
+            review.additional_medias = additionalMedias;
+        }
+        
+        res.json(review);
+    } catch (error) {
+        console.error('Get review error:', error);
+        res.status(500).json({ error: '获取评价详情失败' });
     }
 });
 

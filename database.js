@@ -240,6 +240,107 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      shop_id INTEGER DEFAULT 0,
+      rating INTEGER NOT NULL,
+      rating_type TEXT NOT NULL,
+      content TEXT,
+      is_anonymous INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (shop_id) REFERENCES shops(id)
+    )
+  `);
+
+  const reviewCols = await allQuery(`PRAGMA table_info(reviews)`);
+  const reviewColNames = reviewCols.map(c => c.name);
+  
+  try {
+    if (!reviewColNames.includes('has_additional_review')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN has_additional_review INTEGER DEFAULT 0`);
+    }
+    if (!reviewColNames.includes('service_rating')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN service_rating INTEGER`);
+    }
+    if (!reviewColNames.includes('logistics_rating')) {
+      await runQuery(`ALTER TABLE reviews ADD COLUMN logistics_rating INTEGER`);
+    }
+  } catch (err) {
+    console.log('检查reviews表结构时出错:', err);
+  }
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS review_medias (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL,
+      media_url TEXT NOT NULL,
+      media_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS additional_reviews (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      service_rating INTEGER,
+      logistics_rating INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS additional_review_medias (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      additional_review_id INTEGER NOT NULL,
+      media_type TEXT NOT NULL,
+      media_url TEXT NOT NULL,
+      media_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (additional_review_id) REFERENCES additional_reviews(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS seller_replies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      review_id INTEGER NOT NULL,
+      shop_id INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (review_id) REFERENCES reviews(id),
+      FOREIGN KEY (shop_id) REFERENCES shops(id)
+    )
+  `);
+
+  const orderReviewCols = await allQuery(`PRAGMA table_info(orders)`);
+  const orderReviewColNames = orderReviewCols.map(c => c.name);
+  
+  try {
+    if (!orderReviewColNames.includes('has_reviewed')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN has_reviewed INTEGER DEFAULT 0`);
+    }
+    if (!orderReviewColNames.includes('has_additional_review')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN has_additional_review INTEGER DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查orders表结构时出错:', err);
+  }
+
   const officialShop = await getQuery('SELECT * FROM shops WHERE id = 0');
   if (!officialShop) {
     const result = await runQuery(`
