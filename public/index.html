@@ -30,6 +30,7 @@
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
                     <button class="nav-btn" onclick="showPage('coupons')">我的优惠券</button>
+                    <button class="nav-btn" onclick="showPage('addresses')">收货地址</button>
                     <button class="nav-btn" id="apply-seller-btn" style="display: none;" onclick="showModal('apply-seller')">申请入驻</button>
                     <button class="nav-btn" id="seller-btn" style="display: none;" onclick="showPage('seller')">商家后台</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
@@ -182,6 +183,10 @@
                 <button class="admin-tab active" onclick="switchSellerTab('products')">商品管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('orders')">订单管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('reviews')">评价管理</button>
+                <button class="admin-tab" onclick="switchSellerTab('notifications')">
+                    通知中心
+                    <span id="seller-notification-badge" class="nav-badge" style="display: none;">0</span>
+                </button>
                 <button class="admin-tab" onclick="switchSellerTab('coupons')">优惠券管理</button>
                 <button class="admin-tab" onclick="switchSellerTab('shop-info')">店铺信息</button>
             </div>
@@ -223,6 +228,14 @@
                 <div id="seller-reviews-pagination" class="pagination-container"></div>
             </div>
             
+            <div id="seller-notifications-section" style="display: none;">
+                <h2 class="page-title">通知中心</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-secondary btn-small" onclick="markAllNotificationsRead()">全部标记已读</button>
+                </div>
+                <div id="seller-notifications-container"></div>
+            </div>
+            
             <div id="seller-coupons-section" style="display: none;">
                 <h2 class="page-title">优惠券管理</h2>
                 <div class="admin-actions">
@@ -244,6 +257,21 @@
                 <button class="filter-btn" onclick="filterUserCoupons('used')">已使用</button>
             </div>
             <div id="user-coupons-container"></div>
+        </div>
+
+        <div id="addresses-page" class="page" style="display: none;">
+            <div class="page-header">
+                <h2 class="page-title">收货地址管理</h2>
+                <button class="btn btn-primary" onclick="openAddressModal()">
+                    <span>+</span> 新增地址
+                </button>
+            </div>
+            <div id="addresses-container"></div>
+            <div id="addresses-empty" class="empty-state" style="display: none;">
+                <div class="icon">📍</div>
+                <p>暂无收货地址</p>
+                <button class="btn btn-primary" onclick="openAddressModal()">添加收货地址</button>
+            </div>
         </div>
 
         <div id="shop-detail-page" class="page" style="display: none;">
@@ -383,10 +411,32 @@
             <span class="close-modal" onclick="hideModal('cart-checkout')">&times;</span>
             <h3>确认订单</h3>
             <div id="cart-checkout-items" class="checkout-items"></div>
+            
+            <div class="checkout-address-section">
+                <div class="section-header">
+                    <h4>收货地址</h4>
+                    <button type="button" class="btn btn-secondary btn-small" onclick="openAddressModalFromCartCheckout()">
+                        + 新增地址
+                    </button>
+                </div>
+                <div id="cart-checkout-address-list" class="address-select-list"></div>
+                <div id="cart-checkout-no-address" class="notice" style="display: none; margin-top: 10px;">
+                    <span>💡 您还没有收货地址，请先添加地址</span>
+                </div>
+            </div>
+            
             <div class="checkout-summary">
                 <div class="summary-row total-row">
                     <span>商品总价</span>
                     <span>¥<span id="cart-checkout-total">0.00</span></span>
+                </div>
+                <div class="summary-row" id="cart-checkout-shipping-row">
+                    <span>运费</span>
+                    <span id="cart-checkout-shipping-fee">¥0.00</span>
+                </div>
+                <div class="summary-row total-row" id="cart-checkout-final-row">
+                    <span>应付金额</span>
+                    <span style="color: #e74c3c; font-weight: bold;">¥<span id="cart-checkout-final-total">0.00</span></span>
                 </div>
                 <div class="summary-row">
                     <span>当前余额</span>
@@ -418,10 +468,32 @@
                         <p>数量: <span id="checkout-quantity"></span> 件</p>
                     </div>
                 </div>
+                
+                <div class="checkout-address-section">
+                    <div class="section-header">
+                        <h4>收货地址</h4>
+                        <button type="button" class="btn btn-secondary btn-small" onclick="openAddressModalFromCheckout()">
+                            + 新增地址
+                        </button>
+                    </div>
+                    <div id="checkout-address-list" class="address-select-list"></div>
+                    <div id="checkout-no-address" class="notice" style="display: none; margin-top: 10px;">
+                        <span>💡 您还没有收货地址，请先添加地址</span>
+                    </div>
+                </div>
+                
                 <div class="checkout-summary">
                     <div class="summary-row">
                         <span>商品总价</span>
                         <span>¥<span id="checkout-total">0.00</span></span>
+                    </div>
+                    <div class="summary-row" id="checkout-shipping-row">
+                        <span>运费</span>
+                        <span id="checkout-shipping-fee">¥0.00</span>
+                    </div>
+                    <div class="summary-row total-row" id="checkout-final-row">
+                        <span>应付金额</span>
+                        <span style="color: #e74c3c; font-weight: bold;">¥<span id="checkout-final-total">0.00</span></span>
                     </div>
                     <div class="summary-row">
                         <span>当前余额</span>
@@ -929,6 +1001,120 @@
                 
                 <button type="submit" class="btn btn-primary btn-block">提交回复</button>
             </form>
+        </div>
+    </div>
+
+    <div id="address-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('address')">&times;</span>
+            <h3 id="address-modal-title">新增收货地址</h3>
+            <form id="address-form" class="form">
+                <input type="hidden" id="edit-address-id">
+                
+                <div class="form-group">
+                    <label>收货人姓名 *</label>
+                    <input type="text" id="address-name" required placeholder="请输入收货人姓名">
+                </div>
+                
+                <div class="form-group">
+                    <label>联系电话 *</label>
+                    <input type="tel" id="address-phone" required placeholder="请输入手机号码">
+                </div>
+                
+                <div class="form-group">
+                    <label>所在地区 *</label>
+                    <div class="region-selector">
+                        <select id="address-province" required onchange="onProvinceChange()">
+                            <option value="">请选择省份</option>
+                        </select>
+                        <select id="address-city" required onchange="onCityChange()">
+                            <option value="">请选择城市</option>
+                        </select>
+                        <select id="address-district" required>
+                            <option value="">请选择区县</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>详细地址 *</label>
+                    <textarea id="address-detail" rows="2" required placeholder="请输入详细地址，如街道、门牌号等"></textarea>
+                </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="address-default">
+                        设为默认地址
+                    </label>
+                </div>
+                
+                <div id="address-error" class="error-msg" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary btn-block">保存地址</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="order-address-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('order-address')">&times;</span>
+            <h3>修改订单收货地址</h3>
+            <div class="order-address-info" style="margin-bottom: 15px;">
+                <p style="font-size: 13px; color: #666; margin-bottom: 8px;">当前订单地址：</p>
+                <div id="current-order-address" class="address-card" style="background: #f5f5f5; padding: 12px; border-radius: 6px; font-size: 14px;"></div>
+            </div>
+            
+            <form id="order-address-form" class="form">
+                <input type="hidden" id="edit-order-id">
+                
+                <div class="form-group">
+                    <label>选择收货地址</label>
+                    <div id="existing-addresses-list" style="margin-bottom: 10px;"></div>
+                    <p class="form-hint" style="font-size: 12px; color: #999;">或者填写新地址：</p>
+                </div>
+                
+                <div class="form-group">
+                    <label>收货人姓名 *</label>
+                    <input type="text" id="order-address-name" placeholder="请输入收货人姓名">
+                </div>
+                
+                <div class="form-group">
+                    <label>联系电话 *</label>
+                    <input type="tel" id="order-address-phone" placeholder="请输入手机号码">
+                </div>
+                
+                <div class="form-group">
+                    <label>所在地区 *</label>
+                    <div class="region-selector">
+                        <select id="order-address-province" onchange="onOrderProvinceChange()">
+                            <option value="">请选择省份</option>
+                        </select>
+                        <select id="order-address-city" onchange="onOrderCityChange()">
+                            <option value="">请选择城市</option>
+                        </select>
+                        <select id="order-address-district">
+                            <option value="">请选择区县</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>详细地址 *</label>
+                    <textarea id="order-address-detail" rows="2" placeholder="请输入详细地址"></textarea>
+                </div>
+                
+                <div id="order-address-error" class="error-msg" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary btn-block">确认修改</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="address-history-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('address-history')">&times;</span>
+            <h3>地址变更记录</h3>
+            <div id="address-history-content"></div>
         </div>
     </div>
 

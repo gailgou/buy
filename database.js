@@ -344,6 +344,91 @@ async function initDatabase() {
     console.log('检查orders表结构时出错:', err);
   }
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS addresses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      province TEXT NOT NULL,
+      city TEXT NOT NULL,
+      district TEXT NOT NULL,
+      detail_address TEXT NOT NULL,
+      is_default INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      last_used_at DATETIME,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS address_change_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      old_name TEXT,
+      old_phone TEXT,
+      old_province TEXT,
+      old_city TEXT,
+      old_district TEXT,
+      old_detail_address TEXT,
+      new_name TEXT,
+      new_phone TEXT,
+      new_province TEXT,
+      new_city TEXT,
+      new_district TEXT,
+      new_detail_address TEXT,
+      changed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      shop_id INTEGER NOT NULL,
+      order_id INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      content TEXT,
+      is_read INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (shop_id) REFERENCES shops(id),
+      FOREIGN KEY (order_id) REFERENCES orders(id)
+    )
+  `);
+
+  const orderAddressCols = await allQuery(`PRAGMA table_info(orders)`);
+  const orderAddressColNames = orderAddressCols.map(c => c.name);
+  
+  try {
+    if (!orderAddressColNames.includes('address_name')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_name TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_phone')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_phone TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_province')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_province TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_city')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_city TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_district')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_district TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_detail')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_detail TEXT`);
+    }
+    if (!orderAddressColNames.includes('address_updated')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN address_updated INTEGER DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查orders地址字段时出错:', err);
+  }
+
   const officialShop = await getQuery('SELECT * FROM shops WHERE id = 0');
   if (!officialShop) {
     const result = await runQuery(`
