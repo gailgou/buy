@@ -7,8 +7,23 @@ let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
 
+let currentPage = 1;
+let totalPages = 0;
+let totalItems = 0;
+let categories = [];
+
+let currentFilters = {
+    category_id: '',
+    min_price: '',
+    max_price: '',
+    sort: 'time_desc',
+    keyword: '',
+    search_type: 'fuzzy'
+};
+
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
+    loadCategories();
     loadProducts();
     loadCart();
     setupEventListeners();
@@ -19,6 +34,53 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    
+    const filterMinPrice = document.getElementById('filter-min-price');
+    const filterMaxPrice = document.getElementById('filter-max-price');
+    
+    if (filterMinPrice) filterMinPrice.addEventListener('change', applyFilters);
+    if (filterMaxPrice) filterMaxPrice.addEventListener('change', applyFilters);
+}
+
+async function loadCategories() {
+    try {
+        const response = await fetch('/api/categories');
+        if (response.ok) {
+            categories = await response.json();
+            updateCategorySelects();
+        }
+    } catch (error) {
+        console.error('Load categories error:', error);
+    }
+}
+
+function updateCategorySelects() {
+    const filterCategory = document.getElementById('filter-category');
+    const productCategory = document.getElementById('product-category');
+    
+    if (filterCategory) {
+        const currentValue = filterCategory.value;
+        filterCategory.innerHTML = '<option value="">全部分类</option>';
+        categories.forEach(cat => {
+            const option = document.createElement('option');
+            option.value = cat.id;
+            option.textContent = cat.name;
+            filterCategory.appendChild(option);
+        });
+        filterCategory.value = currentValue;
+    }
+    
+    if (productCategory) {
+        const currentValue = productCategory.value;
+        productCategory.innerHTML = '<option value="">未分类</option>';
+        categories.forEach(cat => {
+            const option = document.createElement('option');
+            option.value = cat.id;
+            option.textContent = cat.name;
+            productCategory.appendChild(option);
+        });
+        productCategory.value = currentValue;
+    }
 }
 
 async function checkAuth() {
@@ -67,6 +129,8 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+    } else if (page === 'cart') {
+        loadCart();
     }
 }
 
@@ -134,133 +198,150 @@ function clearPreview() {
     document.getElementById('image-preview').style.display = 'none';
 }
 
-async function handleLogin(e) {
-    e.preventDefault();
-    const username = document.getElementById('login-username').value;
-    const password = document.getElementById('login-password').value;
+function applyFilters() {
+    currentFilters.category_id = document.getElementById('filter-category')?.value || '';
+    currentFilters.min_price = document.getElementById('filter-min-price')?.value || '';
+    currentFilters.max_price = document.getElementById('filter-max-price')?.value || '';
+    currentFilters.sort = document.getElementById('filter-sort')?.value || 'time_desc';
     
-    try {
-        const response = await fetch('/api/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-            hideModal('login');
-            setLoggedInUser(data.user);
-            await mergeCartAfterLogin();
-            showToast('登录成功！');
-        } else {
-            showError('login-error', data.error);
-        }
-    } catch (error) {
-        showError('login-error', '登录失败，请重试');
+    currentPage = 1;
+    loadProducts();
+}
+
+function resetFilters() {
+    currentFilters = {
+        category_id: '',
+        min_price: '',
+        max_price: '',
+        sort: 'time_desc',
+        keyword: '',
+        search_type: 'fuzzy'
+    };
+    
+    document.getElementById('filter-category').value = '';
+    document.getElementById('filter-min-price').value = '';
+    document.getElementById('filter-max-price').value = '';
+    document.getElementById('filter-sort').value = 'time_desc';
+    document.getElementById('search-keyword').value = '';
+    document.getElementById('search-type').value = 'fuzzy';
+    
+    currentPage = 1;
+    loadProducts();
+    updateSearchUI();
+}
+
+function searchProducts() {
+    const keyword = document.getElementById('search-keyword')?.value || '';
+    const searchType = document.getElementById('search-type')?.value || 'fuzzy';
+    
+    currentFilters.keyword = keyword;
+    currentFilters.search_type = searchType;
+    
+    currentPage = 1;
+    loadProducts();
+    
+    updateSearchUI();
+}
+
+function clearSearch() {
+    currentFilters.keyword = '';
+    currentFilters.search_type = 'fuzzy';
+    
+    document.getElementById('search-keyword').value = '';
+    document.getElementById('search-type').value = 'fuzzy';
+    
+    currentPage = 1;
+    loadProducts();
+    
+    updateSearchUI();
+}
+
+function updateSearchUI() {
+    const clearBtn = document.getElementById('clear-search-btn');
+    const searchStatus = document.getElementById('search-status');
+    const searchText = document.getElementById('current-search-text');
+    
+    if (currentFilters.keyword) {
+        clearBtn.style.display = 'inline-block';
+        searchStatus.style.display = 'block';
+        searchText.textContent = `"${currentFilters.keyword}" (${currentFilters.search_type === 'fuzzy' ? '模糊匹配' : '精准匹配'})`;
+    } else {
+        clearBtn.style.display = 'none';
+        searchStatus.style.display = 'none';
     }
 }
 
-async function handleRegister(e) {
-    e.preventDefault();
-    const username = document.getElementById('register-username').value;
-    const password = document.getElementById('register-password').value;
-    const confirm = document.getElementById('register-confirm').value;
-    
-    if (password !== confirm) {
-        showError('register-error', '两次输入的密码不一致');
-        return;
-    }
-    
-    try {
-        const response = await fetch('/api/register', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username, password })
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-            hideModal('register');
-            showToast('注册成功！请登录');
-            showModal('login');
-        } else {
-            showError('register-error', data.error);
-        }
-    } catch (error) {
-        showError('register-error', '注册失败，请重试');
+function prevPage() {
+    if (currentPage > 1) {
+        currentPage--;
+        loadProducts();
     }
 }
 
-async function logout() {
-    try {
-        await fetch('/api/logout', { method: 'POST' });
-    } catch (error) {
-        console.error('Logout error:', error);
+function nextPage() {
+    if (currentPage < totalPages) {
+        currentPage++;
+        loadProducts();
     }
-    setGuestMode();
-    showPage('shop');
-    showToast('已退出登录');
-}
-
-async function handleRecharge(e) {
-    e.preventDefault();
-    const amount = parseFloat(document.getElementById('recharge-amount').value);
-    
-    if (!amount || amount <= 0) {
-        showError('recharge-error', '请输入有效的充值金额');
-        return;
-    }
-    
-    try {
-        const response = await fetch('/api/recharge', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ amount })
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-            hideModal('recharge');
-            currentUser.balance = data.new_balance;
-            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
-            showToast(`充值成功！已充值 ¥${amount.toFixed(2)}`);
-        } else {
-            showError('recharge-error', data.error);
-        }
-    } catch (error) {
-        showError('recharge-error', '充值失败，请重试');
-    }
-}
-
-function setRechargeAmount(amount) {
-    document.getElementById('recharge-amount').value = amount;
 }
 
 async function loadProducts() {
     try {
-        const response = await fetch('/api/products');
-        const products = await response.json();
-        renderProducts(products, 'products-grid', false);
+        const params = new URLSearchParams();
+        params.append('page', currentPage);
+        params.append('limit', 10);
+        params.append('sort', currentFilters.sort);
+        params.append('hide_out_of_stock', 'true');
+        
+        if (currentFilters.category_id) {
+            params.append('category_id', currentFilters.category_id);
+        }
+        if (currentFilters.min_price !== '') {
+            params.append('min_price', currentFilters.min_price);
+        }
+        if (currentFilters.max_price !== '') {
+            params.append('max_price', currentFilters.max_price);
+        }
+        if (currentFilters.keyword) {
+            params.append('keyword', currentFilters.keyword);
+            params.append('search_type', currentFilters.search_type);
+        }
+        
+        console.log('Loading products with params:', params.toString());
+        
+        const response = await fetch(`/api/products?${params.toString()}`);
+        const data = await response.json();
+        
+        console.log('API Response:', data);
+        
+        if (!response.ok) {
+            throw new Error(data.error || '服务器错误');
+        }
+        
+        if (!data.products || !data.pagination) {
+            throw new Error('返回数据格式不正确');
+        }
+        
+        const { products, pagination } = data;
+        totalPages = pagination.total_pages;
+        totalItems = pagination.total_items;
+        currentPage = pagination.current_page;
+        
+        renderProductsList(products);
+        updatePagination();
     } catch (error) {
         console.error('Load products error:', error);
+        showToast('加载商品列表失败: ' + error.message);
+        
+        renderProductsList([]);
+        totalPages = 0;
+        totalItems = 0;
+        updatePagination();
     }
 }
 
-async function loadAdminProducts() {
-    try {
-        const response = await fetch('/api/products');
-        const products = await response.json();
-        renderProducts(products, 'admin-products-grid', true);
-    } catch (error) {
-        console.error('Load admin products error:', error);
-    }
-}
-
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
+function renderProductsList(products) {
+    const container = document.getElementById('products-list');
     
     if (products.length === 0) {
         container.innerHTML = `
@@ -273,23 +354,94 @@ function renderProducts(products, containerId, isAdmin) {
     }
     
     container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
+        <div class="product-list-item">
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${product.name}" class="product-list-image">
+            <div class="product-list-info">
+                <h4 class="product-list-name">${product.name}</h4>
+                <p class="product-list-category">${product.category_name || '未分类'}</p>
+                <p class="product-list-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-list-stock ${product.stock <= 10 ? 'low' : ''}">
+                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                </p>
+                <p class="product-list-desc">${product.description || '暂无描述'}</p>
+            </div>
+            <div class="product-list-actions">
+                <button class="btn btn-secondary" onclick="quickAddToCart(${product.id})">加入购物车</button>
+                <button class="btn btn-primary" onclick="viewProduct(${product.id})">查看详情</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function updatePagination() {
+    const pagination = document.getElementById('pagination');
+    const currentPageEl = document.getElementById('current-page');
+    const totalPagesEl = document.getElementById('total-pages');
+    const totalItemsEl = document.getElementById('total-items');
+    const prevBtn = document.getElementById('prev-page-btn');
+    const nextBtn = document.getElementById('next-page-btn');
+    
+    if (totalItems === 0) {
+        pagination.style.display = 'none';
+        return;
+    }
+    
+    pagination.style.display = 'flex';
+    currentPageEl.textContent = currentPage;
+    totalPagesEl.textContent = totalPages;
+    totalItemsEl.textContent = totalItems;
+    
+    prevBtn.disabled = currentPage <= 1;
+    prevBtn.style.opacity = currentPage <= 1 ? '0.5' : '1';
+    
+    nextBtn.disabled = currentPage >= totalPages;
+    nextBtn.style.opacity = currentPage >= totalPages ? '0.5' : '1';
+}
+
+async function loadAdminProducts() {
+    try {
+        const params = new URLSearchParams();
+        params.append('page', 1);
+        params.append('limit', 100);
+        params.append('hide_out_of_stock', 'false');
+        
+        const response = await fetch(`/api/products?${params.toString()}`);
+        const data = await response.json();
+        renderAdminProducts(data.products);
+    } catch (error) {
+        console.error('Load admin products error:', error);
+    }
+}
+
+function renderAdminProducts(products) {
+    const container = document.getElementById('admin-products-grid');
+    
+    if (products.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📦</div>
+                <p>暂无商品</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = products.map(product => `
+        <div class="product-card">
             <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
                  alt="${product.name}" class="product-image">
             <div class="product-content">
                 <h4 class="product-name">${product.name}</h4>
                 <p class="product-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-category">${product.category_name || '未分类'}</p>
                 <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
                     库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
                 </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                `}
+                <div class="admin-card-actions">
+                    <button class="btn btn-secondary" onclick="editProduct(${product.id})">编辑</button>
+                    <button class="btn btn-danger" onclick="deleteProduct(${product.id})">删除</button>
+                </div>
             </div>
         </div>
     `).join('');
@@ -450,29 +602,6 @@ async function payOrder() {
     }
 }
 
-async function payExistingOrder(orderId) {
-    try {
-        const order = await getQuery('SELECT o.*, p.name, p.price, p.image FROM orders o JOIN products p ON o.product_id = p.id WHERE o.id = ?', [orderId]);
-        
-        if (!order) {
-            showToast('订单不存在');
-            return;
-        }
-        
-        pendingOrder = order;
-        currentProduct = {
-            id: order.product_id,
-            name: order.name,
-            price: order.price,
-            image: order.image
-        };
-        
-        showCheckoutModal();
-    } catch (error) {
-        showToast('获取订单信息失败');
-    }
-}
-
 async function loadOrders() {
     try {
         const response = await fetch('/api/orders');
@@ -557,6 +686,7 @@ function editProduct(productId) {
             document.getElementById('product-stock').value = product.stock;
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
+            document.getElementById('product-category').value = product.category_id || '';
             document.getElementById('add-product-title').textContent = '编辑商品';
             showModal('add-product');
         })
@@ -570,6 +700,7 @@ function clearProductForm() {
     document.getElementById('product-stock').value = '';
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
+    document.getElementById('product-category').value = '';
     document.getElementById('add-product-title').textContent = '上架新商品';
     clearPreview();
 }
@@ -584,6 +715,11 @@ async function handleAddProduct(e) {
     formData.append('stock', document.getElementById('product-stock').value || 0);
     formData.append('price', document.getElementById('product-price').value);
     formData.append('description', document.getElementById('product-description').value || '');
+    
+    const categoryId = document.getElementById('product-category').value;
+    if (categoryId) {
+        formData.append('category_id', categoryId);
+    }
     
     const imageFile = document.getElementById('product-image-file').files[0];
     const imageUrl = document.getElementById('product-image-url').value;
@@ -877,6 +1013,19 @@ async function addToCartFromDetail() {
     }
 }
 
+async function quickAddToCart(productId) {
+    const result = await addToCart(productId, 1);
+    
+    if (result.success) {
+        showToast('已加入购物车', {
+            action: "showPage('cart')",
+            actionText: '去购物车'
+        });
+    } else {
+        showToast(result.error);
+    }
+}
+
 async function updateCartQuantity(itemId, quantity, maxStock) {
     if (quantity < 1) quantity = 1;
     if (quantity > maxStock) quantity = maxStock;
@@ -1093,69 +1242,107 @@ async function payCartCheckout() {
     }
 }
 
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
+async function handleLogin(e) {
+    e.preventDefault();
+    const username = document.getElementById('login-username').value;
+    const password = document.getElementById('login-password').value;
     
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
+    try {
+        const response = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('login');
+            setLoggedInUser(data.user);
+            await mergeCartAfterLogin();
+            showToast('登录成功！');
+        } else {
+            showError('login-error', data.error);
+        }
+    } catch (error) {
+        showError('login-error', '登录失败，请重试');
+    }
+}
+
+async function handleRegister(e) {
+    e.preventDefault();
+    const username = document.getElementById('register-username').value;
+    const password = document.getElementById('register-password').value;
+    const confirm = document.getElementById('register-confirm').value;
+    
+    if (password !== confirm) {
+        showError('register-error', '两次输入的密码不一致');
         return;
     }
     
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
-}
-
-async function quickAddToCart(productId) {
-    const result = await addToCart(productId, 1);
-    
-    if (result.success) {
-        showToast('已加入购物车', {
-            action: "showPage('cart')",
-            actionText: '去购物车'
+    try {
+        const response = await fetch('/api/register', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
         });
-    } else {
-        showToast(result.error);
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('register');
+            showToast('注册成功！请登录');
+            showModal('login');
+        } else {
+            showError('register-error', data.error);
+        }
+    } catch (error) {
+        showError('register-error', '注册失败，请重试');
     }
 }
 
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
-    
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
-    } else if (page === 'cart') {
-        loadCart();
+async function logout() {
+    try {
+        await fetch('/api/logout', { method: 'POST' });
+    } catch (error) {
+        console.error('Logout error:', error);
     }
+    setGuestMode();
+    showPage('shop');
+    showToast('已退出登录');
+}
+
+async function handleRecharge(e) {
+    e.preventDefault();
+    const amount = parseFloat(document.getElementById('recharge-amount').value);
+    
+    if (!amount || amount <= 0) {
+        showError('recharge-error', '请输入有效的充值金额');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/recharge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ amount })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('recharge');
+            currentUser.balance = data.new_balance;
+            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            showToast(`充值成功！已充值 ¥${amount.toFixed(2)}`);
+        } else {
+            showError('recharge-error', data.error);
+        }
+    } catch (error) {
+        showError('recharge-error', '充值失败，请重试');
+    }
+}
+
+function setRechargeAmount(amount) {
+    document.getElementById('recharge-amount').value = amount;
 }

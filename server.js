@@ -161,18 +161,183 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
     }
 });
 
+app.get('/api/categories', async (req, res) => {
+    try {
+        const categories = await allQuery('SELECT * FROM categories ORDER BY id');
+        res.json(categories);
+    } catch (error) {
+        res.status(500).json({ error: '获取分类列表失败' });
+    }
+});
+
+app.post('/api/categories', isAdmin, async (req, res) => {
+    const { name } = req.body;
+    if (!name) {
+        return res.status(400).json({ error: '分类名称不能为空' });
+    }
+    try {
+        const result = await runQuery('INSERT INTO categories (name) VALUES (?)', [name]);
+        res.json({ success: true, category_id: result.lastID });
+    } catch (error) {
+        res.status(500).json({ error: '添加分类失败' });
+    }
+});
+
+app.put('/api/categories/:id', isAdmin, async (req, res) => {
+    const { name } = req.body;
+    const categoryId = req.params.id;
+    if (!name) {
+        return res.status(400).json({ error: '分类名称不能为空' });
+    }
+    try {
+        const result = await runQuery('UPDATE categories SET name = ? WHERE id = ?', [name, categoryId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '更新分类失败' });
+    }
+});
+
+app.delete('/api/categories/:id', isAdmin, async (req, res) => {
+    const categoryId = req.params.id;
+    try {
+        const countResult = await getQuery('SELECT COUNT(*) as count FROM products WHERE category_id = ?', [categoryId]);
+        if (countResult.count > 0) {
+            return res.status(400).json({ error: '该分类下还有商品，无法删除' });
+        }
+        const result = await runQuery('DELETE FROM categories WHERE id = ?', [categoryId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除分类失败' });
+    }
+});
+
 app.get('/api/products', async (req, res) => {
     try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
-        res.json(products);
+        const { 
+            category_id, 
+            min_price, 
+            max_price, 
+            sort, 
+            page = 1, 
+            limit = 10, 
+            keyword, 
+            search_type = 'fuzzy',
+            hide_out_of_stock = 'true'
+        } = req.query;
+
+        console.log('API /api/products query:', req.query);
+
+        let conditions = [];
+        let params = [];
+
+        if (hide_out_of_stock === 'true') {
+            conditions.push('p.stock > 0');
+        }
+
+        if (category_id) {
+            conditions.push('p.category_id = ?');
+            params.push(parseInt(category_id));
+        }
+
+        if (min_price !== undefined && min_price !== '') {
+            conditions.push('p.price >= ?');
+            params.push(parseFloat(min_price));
+        }
+
+        if (max_price !== undefined && max_price !== '') {
+            conditions.push('p.price <= ?');
+            params.push(parseFloat(max_price));
+        }
+
+        if (keyword) {
+            if (search_type === 'exact') {
+                conditions.push('p.name = ?');
+                params.push(keyword);
+            } else {
+                conditions.push('p.name LIKE ?');
+                params.push(`%${keyword}%`);
+            }
+        }
+
+        const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+
+        let orderClause = 'ORDER BY p.created_at DESC';
+        if (sort === 'price_asc') {
+            orderClause = 'ORDER BY p.price ASC';
+        } else if (sort === 'price_desc') {
+            orderClause = 'ORDER BY p.price DESC';
+        } else if (sort === 'time_asc') {
+            orderClause = 'ORDER BY p.created_at ASC';
+        } else if (sort === 'time_desc') {
+            orderClause = 'ORDER BY p.created_at DESC';
+        }
+
+        console.log('SQL whereClause:', whereClause);
+        console.log('SQL params:', params);
+
+        const countSql = `
+            SELECT COUNT(*) as total 
+            FROM products p 
+            LEFT JOIN categories c ON p.category_id = c.id 
+            ${whereClause}
+        `;
+        console.log('Count SQL:', countSql);
+        
+        const countResult = await getQuery(countSql, params);
+        const total = countResult.total;
+
+        console.log('Total count:', total);
+
+        const pageNum = parseInt(page) || 1;
+        const limitNum = parseInt(limit) || 10;
+        const offset = (pageNum - 1) * limitNum;
+
+        const selectSql = `
+            SELECT p.*, c.name as category_name 
+            FROM products p 
+            LEFT JOIN categories c ON p.category_id = c.id 
+            ${whereClause} ${orderClause} 
+            LIMIT ? OFFSET ?
+        `;
+        
+        console.log('Select SQL:', selectSql);
+        
+        const products = await allQuery(selectSql, [...params, limitNum, offset]);
+
+        console.log('Found products:', products.length);
+
+        const totalPages = Math.ceil(total / limitNum);
+
+        res.json({
+            products,
+            pagination: {
+                current_page: pageNum,
+                total_pages: totalPages,
+                total_items: total,
+                page_size: limitNum
+            }
+        });
     } catch (error) {
-        res.status(500).json({ error: '获取商品列表失败' });
+        console.error('Get products error:', error);
+        console.error('Error stack:', error.stack);
+        res.status(500).json({ error: error.message || '获取商品列表失败' });
     }
 });
 
 app.get('/api/products/:id', async (req, res) => {
     try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const product = await getQuery(`
+            SELECT p.*, c.name as category_name 
+            FROM products p 
+            LEFT JOIN categories c ON p.category_id = c.id 
+            WHERE p.id = ?
+        `, [req.params.id]);
         if (product) {
             res.json(product);
         } else {
@@ -184,7 +349,7 @@ app.get('/api/products/:id', async (req, res) => {
 });
 
 app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
-    const { name, image_url, stock, price, description } = req.body;
+    const { name, image_url, stock, price, description, category_id } = req.body;
     
     if (!name || !price || price <= 0) {
         return res.status(400).json({ error: '商品名称和有效价格是必填项' });
@@ -197,9 +362,16 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
         }
 
         const result = await runQuery(`
-            INSERT INTO products (name, image, stock, price, description)
-            VALUES (?, ?, ?, ?, ?)
-        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '']);
+            INSERT INTO products (name, image, stock, price, description, category_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, [
+            name, 
+            imagePath, 
+            parseInt(stock) || 0, 
+            parseFloat(price), 
+            description || '',
+            category_id || null
+        ]);
 
         res.json({ success: true, product_id: result.lastID });
     } catch (error) {
@@ -208,7 +380,7 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
 });
 
 app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) => {
-    const { name, image_url, stock, price, description } = req.body;
+    const { name, image_url, stock, price, description, category_id } = req.body;
     const productId = req.params.id;
 
     try {
@@ -226,7 +398,7 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
 
         await runQuery(`
             UPDATE products 
-            SET name = ?, image = ?, stock = ?, price = ?, description = ?
+            SET name = ?, image = ?, stock = ?, price = ?, description = ?, category_id = ?
             WHERE id = ?
         `, [
             name || existingProduct.name,
@@ -234,6 +406,7 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
             stock !== undefined ? parseInt(stock) : existingProduct.stock,
             price !== undefined ? parseFloat(price) : existingProduct.price,
             description !== undefined ? description : existingProduct.description,
+            category_id !== undefined ? category_id : existingProduct.category_id,
             productId
         ]);
 
