@@ -245,12 +245,12 @@ app.get('/api/products', async (req, res) => {
             params.push(parseInt(category_id));
         }
 
-        if (min_price !== undefined) {
+        if (min_price !== undefined && min_price !== '') {
             conditions.push('p.price >= ?');
             params.push(parseFloat(min_price));
         }
 
-        if (max_price !== undefined) {
+        if (max_price !== undefined && max_price !== '') {
             conditions.push('p.price <= ?');
             params.push(parseFloat(max_price));
         }
@@ -281,7 +281,12 @@ app.get('/api/products', async (req, res) => {
         console.log('SQL whereClause:', whereClause);
         console.log('SQL params:', params);
 
-        const countSql = `SELECT COUNT(*) as total FROM products ${whereClause}`;
+        const countSql = `
+            SELECT COUNT(*) as total 
+            FROM products p 
+            LEFT JOIN categories c ON p.category_id = c.id 
+            ${whereClause}
+        `;
         console.log('Count SQL:', countSql);
         
         const countResult = await getQuery(countSql, params);
