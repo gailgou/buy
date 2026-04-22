@@ -1599,16 +1599,18 @@ function setLoggedInUser(user) {
     
     if (user.is_admin) {
         document.getElementById('admin-btn').style.display = 'inline-block';
-    } else {
-        document.getElementById('admin-btn').style.display = 'none';
-    }
-    
-    if (user.is_seller) {
-        document.getElementById('seller-btn').style.display = 'inline-block';
+        document.getElementById('seller-btn').style.display = 'none';
         document.getElementById('apply-seller-btn').style.display = 'none';
     } else {
-        document.getElementById('seller-btn').style.display = 'none';
-        document.getElementById('apply-seller-btn').style.display = 'inline-block';
+        document.getElementById('admin-btn').style.display = 'none';
+        
+        if (user.is_seller) {
+            document.getElementById('seller-btn').style.display = 'inline-block';
+            document.getElementById('apply-seller-btn').style.display = 'none';
+        } else {
+            document.getElementById('seller-btn').style.display = 'none';
+            document.getElementById('apply-seller-btn').style.display = 'inline-block';
+        }
     }
 }
 
@@ -1746,6 +1748,9 @@ function switchAdminTab(tab) {
     
     document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
     document.getElementById('admin-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('admin-reviews-section').style.display = tab === 'reviews' ? 'block' : 'none';
+    document.getElementById('admin-coupons-section').style.display = tab === 'coupons' ? 'block' : 'none';
+    document.getElementById('admin-shop-info-section').style.display = tab === 'shop-info' ? 'block' : 'none';
     document.getElementById('admin-applications-section').style.display = tab === 'applications' ? 'block' : 'none';
     document.getElementById('admin-issue-coupons-section').style.display = tab === 'issue-coupons' ? 'block' : 'none';
     
@@ -1753,10 +1758,239 @@ function switchAdminTab(tab) {
         loadAdminProducts();
     } else if (tab === 'orders') {
         loadAdminOrders(currentAdminOrderFilter);
+    } else if (tab === 'reviews') {
+        loadAdminReviews('all', 1);
+    } else if (tab === 'coupons') {
+        loadAdminSellerCoupons();
+    } else if (tab === 'shop-info') {
+        loadAdminShopInfo();
     } else if (tab === 'applications') {
         loadSellerApplications('all');
     } else if (tab === 'issue-coupons') {
         loadAdminCoupons();
+    }
+}
+
+let currentAdminReviewFilter = 'all';
+let currentAdminReviewPage = 1;
+
+async function loadAdminReviews(filter = 'all', page = 1) {
+    currentAdminReviewFilter = filter;
+    currentAdminReviewPage = page;
+    
+    let url = `/api/seller/reviews?page=${page}&limit=10`;
+    
+    if (filter === 'has_media') {
+        url += '&has_media=true';
+    } else if (filter === 'good') {
+        url += '&rating_type=good';
+    } else if (filter === 'medium') {
+        url += '&rating_type=medium';
+    } else if (filter === 'poor') {
+        url += '&rating_type=poor';
+    } else if (filter === 'has_reply') {
+        url += '&has_reply=true';
+    } else if (filter === 'no_reply') {
+        url += '&has_reply=false';
+    }
+    
+    try {
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        renderAdminReviews(data.reviews);
+        renderAdminReviewPagination(data.total, data.page, data.limit);
+    } catch (error) {
+        console.error('Load admin reviews error:', error);
+    }
+}
+
+function renderAdminReviews(reviews) {
+    const container = document.getElementById('admin-reviews-container');
+    
+    if (!reviews || reviews.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">💬</div>
+                <p>暂无评价</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const ratingTypeText = {
+        'good': '好评',
+        'medium': '中评',
+        'poor': '差评'
+    };
+    
+    const ratingTypeClass = {
+        'good': 'rating-type-good',
+        'medium': 'rating-type-medium',
+        'poor': 'rating-type-poor'
+    };
+    
+    container.innerHTML = reviews.map(review => {
+        let mediasHtml = '';
+        if (review.medias && review.medias.length > 0) {
+            mediasHtml = `
+                <div class="review-medias">
+                    <div class="media-grid">
+                        ${review.medias.map(media => {
+                            const isVideo = media.media_type === 'video';
+                            return `
+                                <div class="media-item">
+                                    ${isVideo ? 
+                                        `<video src="${media.media_url}" controls></video>` : 
+                                        `<img src="${media.media_url}" alt="评价图片">`
+                                    }
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        let additionalHtml = '';
+        if (review.additional_review) {
+            const ar = review.additional_review;
+            additionalHtml = `
+                <div class="additional-review-section">
+                    <div class="additional-review-header">
+                        <span class="additional-badge">追评</span>
+                    </div>
+                    <p class="additional-content">${ar.content || '无追评内容'}</p>
+                    ${ar.service_rating ? `<p class="additional-rating">商家服务: ${ar.service_rating}星</p>` : ''}
+                    ${ar.logistics_rating ? `<p class="additional-rating">物流速度: ${ar.logistics_rating}星</p>` : ''}
+                    <p class="review-time">追评时间: ${new Date(ar.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        }
+        
+        let sellerReplyHtml = '';
+        let replyActionHtml = '';
+        if (review.seller_reply) {
+            sellerReplyHtml = `
+                <div class="seller-reply-section">
+                    <div class="reply-header">
+                        <span class="reply-badge">已回复</span>
+                    </div>
+                    <p class="reply-content">${review.seller_reply.content}</p>
+                    <p class="review-time">回复时间: ${new Date(review.seller_reply.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            `;
+        } else {
+            replyActionHtml = `
+                <div class="review-actions">
+                    <button class="btn btn-primary btn-small" onclick="openAdminReplyModal(${review.id})">回复评价</button>
+                </div>
+            `;
+        }
+        
+        return `
+            <div class="review-card">
+                <div class="review-header">
+                    <div class="review-user-info">
+                        <div class="user-avatar">${review.is_anonymous ? '匿名' : (review.user_name ? review.user_name.charAt(0).toUpperCase() : 'U')}</div>
+                        <div class="user-detail">
+                            <span class="user-name">${review.is_anonymous ? '匿名用户' : (review.user_name || '用户')}</span>
+                            <span class="review-time">${new Date(review.created_at).toLocaleString('zh-CN')}</span>
+                        </div>
+                    </div>
+                    <div class="review-rating-info">
+                        <span class="rating-badge ${ratingTypeClass[review.rating_type]}">
+                            ${ratingTypeText[review.rating_type]}
+                        </span>
+                        <span class="review-stars">
+                            ${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}
+                        </span>
+                    </div>
+                </div>
+                
+                <div class="review-product-info">
+                    <span class="product-name">商品: ${review.product_name || '未知商品'}</span>
+                    <span class="order-id">订单号: #${review.order_id}</span>
+                </div>
+                
+                ${review.content ? `<div class="review-content"><p>${review.content}</p></div>` : ''}
+                
+                ${mediasHtml}
+                
+                ${additionalHtml}
+                
+                ${sellerReplyHtml}
+                
+                ${replyActionHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+function renderAdminReviewPagination(total, currentPage, limit) {
+    const container = document.getElementById('admin-reviews-pagination');
+    const totalPages = Math.ceil(total / limit);
+    
+    if (totalPages <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    let paginationHtml = '<div class="pagination">';
+    
+    if (currentPage > 1) {
+        paginationHtml += `<button class="page-btn" onclick="loadAdminReviews('${currentAdminReviewFilter}', ${currentPage - 1})">上一页</button>`;
+    }
+    
+    for (let i = 1; i <= totalPages; i++) {
+        if (i === currentPage) {
+            paginationHtml += `<button class="page-btn active">${i}</button>`;
+        } else {
+            paginationHtml += `<button class="page-btn" onclick="loadAdminReviews('${currentAdminReviewFilter}', ${i})">${i}</button>`;
+        }
+    }
+    
+    if (currentPage < totalPages) {
+        paginationHtml += `<button class="page-btn" onclick="loadAdminReviews('${currentAdminReviewFilter}', ${currentPage + 1})">下一页</button>`;
+    }
+    
+    paginationHtml += '</div>';
+    container.innerHTML = paginationHtml;
+}
+
+function filterAdminReviews(filter) {
+    const buttons = document.querySelectorAll('#admin-reviews-section .filter-tab');
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    loadAdminReviews(filter, 1);
+}
+
+function openAdminReplyModal(reviewId) {
+    document.getElementById('seller-reply-review-id').value = reviewId;
+    document.getElementById('seller-reply-content').value = '';
+    document.getElementById('seller-reply-error').style.display = 'none';
+    
+    showModal('seller-reply');
+}
+
+async function loadAdminSellerCoupons() {
+    try {
+        const response = await fetch('/api/seller/coupons');
+        const coupons = await response.json();
+        renderSellerCoupons(coupons, 'admin-coupons-container');
+    } catch (error) {
+        console.error('Load admin seller coupons error:', error);
+    }
+}
+
+async function loadAdminShopInfo() {
+    try {
+        const response = await fetch('/api/seller/shop-info');
+        const shop = await response.json();
+        renderSellerShopInfo(shop, 'admin-shop-info-container');
+    } catch (error) {
+        console.error('Load admin shop info error:', error);
     }
 }
 
@@ -1939,10 +2173,10 @@ async function loadSellerCoupons() {
     }
 }
 
-function renderSellerCoupons(coupons) {
-    const container = document.getElementById('seller-coupons-container');
+function renderSellerCoupons(coupons, containerId = 'seller-coupons-container') {
+    const container = document.getElementById(containerId);
     
-    if (coupons.length === 0) {
+    if (!coupons || coupons.length === 0) {
         container.innerHTML = `
             <div class="empty-state">
                 <div class="icon">🎫</div>
@@ -2107,8 +2341,8 @@ async function loadSellerShopInfo() {
     }
 }
 
-function renderSellerShopInfo(shop) {
-    const container = document.getElementById('shop-info-container');
+function renderSellerShopInfo(shop, containerId = 'shop-info-container') {
+    const container = document.getElementById(containerId);
     
     container.innerHTML = `
         <div class="shop-info-card">

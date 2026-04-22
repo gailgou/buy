@@ -100,6 +100,9 @@
             <div class="admin-nav">
                 <button class="admin-tab active" onclick="switchAdminTab('products')">商品管理</button>
                 <button class="admin-tab" onclick="switchAdminTab('orders')">订单管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('reviews')">评价管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('coupons')">优惠券管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('shop-info')">店铺信息</button>
                 <button class="admin-tab" onclick="switchAdminTab('applications')">商家审核</button>
                 <button class="admin-tab" onclick="switchAdminTab('issue-coupons')">发放优惠券</button>
             </div>
@@ -126,6 +129,34 @@
                 <div id="admin-orders-container"></div>
             </div>
             
+            <div id="admin-reviews-section" style="display: none;">
+                <h2 class="page-title">评价管理</h2>
+                <div class="review-filter-tabs">
+                    <button class="filter-tab active" onclick="filterAdminReviews('all')">全部</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('good')">好评</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('medium')">中评</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('poor')">差评</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('has_media')">有图/视频</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('no_reply')">待回复</button>
+                    <button class="filter-tab" onclick="filterAdminReviews('has_reply')">已回复</button>
+                </div>
+                <div id="admin-reviews-container" class="reviews-list"></div>
+                <div id="admin-reviews-pagination" class="pagination-container"></div>
+            </div>
+            
+            <div id="admin-coupons-section" style="display: none;">
+                <h2 class="page-title">优惠券管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('seller-create-coupon')">创建优惠券</button>
+                </div>
+                <div id="admin-coupons-container"></div>
+            </div>
+            
+            <div id="admin-shop-info-section" style="display: none;">
+                <h2 class="page-title">店铺信息</h2>
+                <div id="admin-shop-info-container"></div>
+            </div>
+            
             <div id="admin-applications-section" style="display: none;">
                 <h2 class="page-title">商家入驻审核</h2>
                 <div class="order-filter-tabs">
@@ -142,7 +173,7 @@
                 <div class="admin-actions">
                     <button class="btn btn-primary" onclick="showModal('issue-coupon')">发放优惠券</button>
                 </div>
-                <div id="admin-coupons-container"></div>
+                <div id="admin-issue-coupons-container"></div>
             </div>
         </div>
 
