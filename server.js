@@ -1781,6 +1781,8 @@ app.post('/api/reviews', isAuthenticated, reviewMediaUpload.array('medias', 9), 
         
         const ratingType = getRatingType(ratingNum);
         
+        const isAnonymousVal = (is_anonymous === '1' || is_anonymous === 1 || is_anonymous === true) ? 1 : 0;
+        
         await runQuery('BEGIN TRANSACTION');
         
         try {
@@ -1795,7 +1797,7 @@ app.post('/api/reviews', isAuthenticated, reviewMediaUpload.array('medias', 9), 
                 ratingNum,
                 ratingType,
                 content || '',
-                is_anonymous ? 1 : 0
+                isAnonymousVal
             ]);
             
             const reviewId = result.lastID;
@@ -1959,8 +1961,8 @@ app.get('/api/products/:id/reviews/stats', async (req, res) => {
         const total = stats.total_reviews || 0;
         
         res.json({
-            total_reviews: total,
-            average_rating: stats.average_rating ? parseFloat(stats.average_rating.toFixed(1)) : 0,
+            total: total,
+            avg_rating: stats.average_rating ? parseFloat(stats.average_rating.toFixed(1)) : 0,
             good_count: stats.good_count || 0,
             good_percent: total > 0 ? Math.round((stats.good_count / total) * 100) : 0,
             medium_count: stats.medium_count || 0,
@@ -2042,6 +2044,24 @@ app.get('/api/products/:id/reviews', async (req, res) => {
         const reviews = await allQuery(sql, params);
         
         for (const review of reviews) {
+            review.user_name = review.username;
+            
+            if (review.seller_reply) {
+                review.seller_reply = {
+                    content: review.seller_reply,
+                    created_at: review.seller_reply_at
+                };
+            }
+            
+            if (review.additional_content) {
+                review.additional_review = {
+                    content: review.additional_content,
+                    created_at: review.additional_created_at,
+                    service_rating: review.service_rating,
+                    logistics_rating: review.logistics_rating
+                };
+            }
+            
             const medias = await allQuery(`
                 SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
             `, [review.id]);
@@ -2055,18 +2075,18 @@ app.get('/api/products/:id/reviews', async (req, res) => {
                     WHERE ar.review_id = ?
                     ORDER BY arm.media_order
                 `, [review.id]);
-                review.additional_medias = additionalMedias;
+                if (review.additional_review) {
+                    review.additional_review.medias = additionalMedias;
+                }
             }
         }
         
         res.json({
             reviews,
-            pagination: {
-                page: pageNum,
-                limit: limitNum,
-                total,
-                total_pages: Math.ceil(total / limitNum)
-            }
+            total,
+            page: pageNum,
+            limit: limitNum,
+            total_pages: Math.ceil(total / limitNum)
         });
     } catch (error) {
         console.error('Get product reviews error:', error);
@@ -2156,6 +2176,24 @@ app.get('/api/seller/reviews', isSeller, async (req, res) => {
         const reviews = await allQuery(sql, params);
         
         for (const review of reviews) {
+            review.user_name = review.username;
+            
+            if (review.seller_reply) {
+                review.seller_reply = {
+                    content: review.seller_reply,
+                    created_at: review.seller_reply_at
+                };
+            }
+            
+            if (review.additional_content) {
+                review.additional_review = {
+                    content: review.additional_content,
+                    created_at: review.additional_created_at,
+                    service_rating: review.service_rating,
+                    logistics_rating: review.logistics_rating
+                };
+            }
+            
             const medias = await allQuery(`
                 SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
             `, [review.id]);
@@ -2169,18 +2207,18 @@ app.get('/api/seller/reviews', isSeller, async (req, res) => {
                     WHERE ar.review_id = ?
                     ORDER BY arm.media_order
                 `, [review.id]);
-                review.additional_medias = additionalMedias;
+                if (review.additional_review) {
+                    review.additional_review.medias = additionalMedias;
+                }
             }
         }
         
         res.json({
             reviews,
-            pagination: {
-                page: pageNum,
-                limit: limitNum,
-                total,
-                total_pages: Math.ceil(total / limitNum)
-            }
+            total,
+            page: pageNum,
+            limit: limitNum,
+            total_pages: Math.ceil(total / limitNum)
         });
     } catch (error) {
         console.error('Get seller reviews error:', error);
@@ -2259,6 +2297,24 @@ app.get('/api/reviews/:id', async (req, res) => {
             return res.status(404).json({ error: '评价不存在' });
         }
         
+        review.user_name = review.username;
+        
+        if (review.seller_reply) {
+            review.seller_reply = {
+                content: review.seller_reply,
+                created_at: review.seller_reply_at
+            };
+        }
+        
+        if (review.additional_content) {
+            review.additional_review = {
+                content: review.additional_content,
+                created_at: review.additional_created_at,
+                service_rating: review.service_rating,
+                logistics_rating: review.logistics_rating
+            };
+        }
+        
         const medias = await allQuery(`
             SELECT * FROM review_medias WHERE review_id = ? ORDER BY media_order
         `, [reviewId]);
@@ -2272,7 +2328,9 @@ app.get('/api/reviews/:id', async (req, res) => {
                 WHERE ar.review_id = ?
                 ORDER BY arm.media_order
             `, [reviewId]);
-            review.additional_medias = additionalMedias;
+            if (review.additional_review) {
+                review.additional_review.medias = additionalMedias;
+            }
         }
         
         res.json(review);

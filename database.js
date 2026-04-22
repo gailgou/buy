@@ -337,6 +337,9 @@ async function initDatabase() {
     if (!orderReviewColNames.includes('has_additional_review')) {
       await runQuery(`ALTER TABLE orders ADD COLUMN has_additional_review INTEGER DEFAULT 0`);
     }
+    if (!orderReviewColNames.includes('has_additional_reviewed')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN has_additional_reviewed INTEGER DEFAULT 0`);
+    }
   } catch (err) {
     console.log('检查orders表结构时出错:', err);
   }
