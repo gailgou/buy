@@ -392,6 +392,11 @@ function getUserOrderActions(order) {
         actions.push(`<button class="btn btn-secondary" onclick="openRefundModal(${order.id}, '${order.status}')">申请退款</button>`);
     }
     
+    if (order.status === 'paid') {
+        const orderData = JSON.stringify(order).replace(/"/g, '&quot;');
+        actions.push(`<button class="btn btn-secondary" onclick='openOrderAddressModal(${order.id}, ${orderData})'>修改地址</button>`);
+    }
+    
     if (order.status === 'delivered') {
         if (order.has_reviewed) {
             if (!order.has_additional_reviewed) {
@@ -902,21 +907,8 @@ function showCheckoutModal() {
     document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
     
-    const balanceRow = document.getElementById('balance-row');
-    const payBtn = document.getElementById('pay-btn');
-    const rechargeBtn = document.getElementById('recharge-btn');
-    
-    if (currentUser.balance >= pendingOrder.total_price) {
-        balanceRow.style.display = 'none';
-        payBtn.style.display = 'inline-block';
-        rechargeBtn.style.display = 'none';
-    } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
-        document.getElementById('checkout-diff').textContent = diff.toFixed(2);
-        balanceRow.style.display = 'flex';
-        payBtn.style.display = 'none';
-        rechargeBtn.style.display = 'inline-block';
-    }
+    currentCheckoutAddress = null;
+    loadCheckoutAddresses();
     
     showModal('checkout');
 }
@@ -924,9 +916,18 @@ function showCheckoutModal() {
 async function payOrder() {
     if (!pendingOrder) return;
     
+    if (!currentCheckoutAddress) {
+        showToast('请先选择收货地址');
+        return;
+    }
+    
     try {
         const response = await fetch(`/api/orders/${pendingOrder.id}/pay`, {
-            method: 'POST'
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                address_id: currentCheckoutAddress.id
+            })
         });
         
         const data = await response.json();
@@ -938,12 +939,14 @@ async function payOrder() {
             loadProducts();
             loadOrders();
             pendingOrder = null;
+            currentCheckoutAddress = null;
             showToast(`付款成功！订单号: ${data.order_id}`);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
-                if (currentUser.balance < pendingOrder.total_price) {
-                    const diff = pendingOrder.total_price - currentUser.balance;
+                const totalAmount = pendingOrder.total_price + (await calculateShippingFee(currentCheckoutAddress.province));
+                if (currentUser.balance < totalAmount) {
+                    const diff = totalAmount - currentUser.balance;
                     document.getElementById('checkout-diff').textContent = diff.toFixed(2);
                     document.getElementById('balance-row').style.display = 'flex';
                     document.getElementById('pay-btn').style.display = 'none';
@@ -1504,23 +1507,11 @@ async function checkoutCart() {
     document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
 
-    const balanceRow = document.getElementById('cart-balance-row');
-    const payBtn = document.getElementById('cart-pay-btn');
-    const rechargeBtn = document.getElementById('cart-recharge-btn');
-
-    if (currentUser.balance >= totalPrice) {
-        balanceRow.style.display = 'none';
-        payBtn.style.display = 'inline-block';
-        rechargeBtn.style.display = 'none';
-    } else {
-        const diff = totalPrice - currentUser.balance;
-        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
-        balanceRow.style.display = 'flex';
-        payBtn.style.display = 'none';
-        rechargeBtn.style.display = 'inline-block';
-    }
-
+    currentCartCheckoutAddress = null;
+    
     showModal('cart-checkout');
+    
+    loadCartCheckoutAddresses();
 }
 
 async function payCartCheckout() {
@@ -1528,12 +1519,20 @@ async function payCartCheckout() {
         showToast('结算数据异常');
         return;
     }
+    
+    if (!currentCartCheckoutAddress) {
+        showToast('请先选择收货地址');
+        return;
+    }
 
     try {
         const response = await fetch('/api/cart/checkout', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item_ids: pendingCartCheckout.itemIds })
+            body: JSON.stringify({ 
+                item_ids: pendingCartCheckout.itemIds,
+                address_id: currentCartCheckoutAddress.id
+            })
         });
 
         const data = await response.json();
@@ -1543,6 +1542,7 @@ async function payCartCheckout() {
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             selectedCartItems.clear();
+            currentCartCheckoutAddress = null;
             await loadCart();
             showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
         } else {
@@ -1584,8 +1584,11 @@ function showPage(page) {
         loadCart();
     } else if (page === 'seller') {
         loadSellerProducts();
+        loadSellerNotificationBadge();
     } else if (page === 'coupons') {
         loadUserCoupons('unused');
+    } else if (page === 'addresses') {
+        loadAddresses();
     }
 }
 
@@ -1718,6 +1721,7 @@ function switchSellerTab(tab) {
     document.getElementById('seller-products-section').style.display = tab === 'products' ? 'block' : 'none';
     document.getElementById('seller-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
     document.getElementById('seller-reviews-section').style.display = tab === 'reviews' ? 'block' : 'none';
+    document.getElementById('seller-notifications-section').style.display = tab === 'notifications' ? 'block' : 'none';
     document.getElementById('seller-coupons-section').style.display = tab === 'coupons' ? 'block' : 'none';
     document.getElementById('seller-shop-info-section').style.display = tab === 'shop-info' ? 'block' : 'none';
     
@@ -1735,6 +1739,8 @@ function switchSellerTab(tab) {
             }
         });
         loadSellerReviews('all', 1);
+    } else if (tab === 'notifications') {
+        loadSellerNotifications();
     } else if (tab === 'coupons') {
         loadSellerCoupons();
     } else if (tab === 'shop-info') {
@@ -2053,16 +2059,22 @@ function renderSellerOrders(orders) {
                 <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                      alt="${order.product_name}" class="order-image">
                 <div class="order-info">
-                    <h4>${order.product_name}</h4>
+                    <h4>${order.product_name}${order.address_updated ? '<span style="color: #e74c3c; font-size: 12px; margin-left: 8px;">📍 地址已修改</span>' : ''}</h4>
                     <p>订单号: #${order.id}</p>
                     <p>数量: ${order.quantity} 件</p>
                     <p>单价: ¥${order.product_price ? order.product_price.toFixed(2) : '0.00'}</p>
                     ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
+                    ${order.address_name ? `
+                        <p style="font-size: 12px; color: #666; margin-top: 5px; border-top: 1px dashed #ddd; padding-top: 5px;">
+                            <strong>收货地址:</strong> ${order.address_name} ${order.address_phone}<br>
+                            ${order.address_province || ''} ${order.address_city || ''} ${order.address_district || ''} ${order.address_detail || ''}
+                        </p>
+                    ` : ''}
                 </div>
             </div>
             <div class="order-card-footer">
                 <span class="order-status ${getStatusClass(order.status)}">${getStatusText(order.status)}</span>
-                <span class="order-total">订单金额: ¥${order.total_price.toFixed(2)}</span>
+                <span class="order-total">订单金额: ¥${order.total_price.toFixed(2)}${order.shipping_fee ? ` (含运费 ¥${order.shipping_fee.toFixed(2)})` : ''}</span>
                 ${orderActions}
             </div>
         </div>
@@ -3731,4 +3743,817 @@ async function handleSellerReply(e) {
         showError('seller-reply-error', '回复失败，请重试');
     }
 }
+
+let currentCheckoutAddress = null;
+let currentCartCheckoutAddress = null;
+let currentEditingAddressId = null;
+let isAddressModalFromCheckout = false;
+let isAddressModalFromCartCheckout = false;
+
+async function loadProvinces(selectId) {
+    try {
+        const response = await fetch('/api/region/provinces');
+        const provinces = await response.json();
+        
+        const select = document.getElementById(selectId);
+        select.innerHTML = '<option value="">请选择省份</option>';
+        
+        provinces.forEach(province => {
+            const option = document.createElement('option');
+            option.value = province.name;
+            option.textContent = province.name;
+            select.appendChild(option);
+        });
+    } catch (error) {
+        console.error('Load provinces error:', error);
+    }
+}
+
+async function loadCities(province, citySelectId, districtSelectId) {
+    try {
+        const response = await fetch(`/api/region/cities?province=${encodeURIComponent(province)}`);
+        const cities = await response.json();
+        
+        const citySelect = document.getElementById(citySelectId);
+        const districtSelect = document.getElementById(districtSelectId);
+        
+        citySelect.innerHTML = '<option value="">请选择城市</option>';
+        districtSelect.innerHTML = '<option value="">请选择区县</option>';
+        
+        cities.forEach(city => {
+            const option = document.createElement('option');
+            option.value = city.name;
+            option.textContent = city.name;
+            citySelect.appendChild(option);
+        });
+    } catch (error) {
+        console.error('Load cities error:', error);
+    }
+}
+
+async function loadDistricts(province, city, districtSelectId) {
+    try {
+        const response = await fetch(`/api/region/districts?province=${encodeURIComponent(province)}&city=${encodeURIComponent(city)}`);
+        const districts = await response.json();
+        
+        const districtSelect = document.getElementById(districtSelectId);
+        districtSelect.innerHTML = '<option value="">请选择区县</option>';
+        
+        districts.forEach(district => {
+            const option = document.createElement('option');
+            option.value = district.name;
+            option.textContent = district.name;
+            districtSelect.appendChild(option);
+        });
+    } catch (error) {
+        console.error('Load districts error:', error);
+    }
+}
+
+function onProvinceChange() {
+    const province = document.getElementById('address-province').value;
+    if (province) {
+        loadCities(province, 'address-city', 'address-district');
+    } else {
+        document.getElementById('address-city').innerHTML = '<option value="">请选择城市</option>';
+        document.getElementById('address-district').innerHTML = '<option value="">请选择区县</option>';
+    }
+}
+
+function onCityChange() {
+    const province = document.getElementById('address-province').value;
+    const city = document.getElementById('address-city').value;
+    if (province && city) {
+        loadDistricts(province, city, 'address-district');
+    } else {
+        document.getElementById('address-district').innerHTML = '<option value="">请选择区县</option>';
+    }
+}
+
+function onOrderProvinceChange() {
+    const province = document.getElementById('order-address-province').value;
+    if (province) {
+        loadCities(province, 'order-address-city', 'order-address-district');
+    } else {
+        document.getElementById('order-address-city').innerHTML = '<option value="">请选择城市</option>';
+        document.getElementById('order-address-district').innerHTML = '<option value="">请选择区县</option>';
+    }
+}
+
+function onOrderCityChange() {
+    const province = document.getElementById('order-address-province').value;
+    const city = document.getElementById('order-address-city').value;
+    if (province && city) {
+        loadDistricts(province, city, 'order-address-district');
+    } else {
+        document.getElementById('order-address-district').innerHTML = '<option value="">请选择区县</option>';
+    }
+}
+
+async function loadAddresses() {
+    try {
+        const response = await fetch('/api/addresses');
+        const addresses = await response.json();
+        
+        const container = document.getElementById('addresses-container');
+        const emptyState = document.getElementById('addresses-empty');
+        
+        if (addresses.length === 0) {
+            container.style.display = 'none';
+            emptyState.style.display = 'block';
+        } else {
+            container.style.display = 'block';
+            emptyState.style.display = 'none';
+            renderAddresses(addresses);
+        }
+    } catch (error) {
+        console.error('Load addresses error:', error);
+        showToast('加载地址列表失败');
+    }
+}
+
+function renderAddresses(addresses) {
+    const container = document.getElementById('addresses-container');
+    
+    container.innerHTML = addresses.map(address => `
+        <div class="address-card ${address.is_default ? 'default-address' : ''}" data-id="${address.id}">
+            <div class="address-header">
+                <span class="address-name">${address.name}</span>
+                <span class="address-phone">${address.phone}</span>
+                ${address.is_default ? '<span class="default-badge">默认地址</span>' : ''}
+            </div>
+            <div class="address-detail">
+                ${address.province} ${address.city} ${address.district} ${address.detail_address}
+            </div>
+            <div class="address-actions">
+                ${!address.is_default ? `
+                    <button class="btn btn-secondary btn-small" onclick="setDefaultAddress(${address.id})">设为默认</button>
+                ` : ''}
+                <button class="btn btn-secondary btn-small" onclick="editAddress(${address.id})">编辑</button>
+                <button class="btn btn-danger btn-small" onclick="deleteAddress(${address.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function openAddressModal() {
+    currentEditingAddressId = null;
+    isAddressModalFromCheckout = false;
+    isAddressModalFromCartCheckout = false;
+    
+    document.getElementById('address-modal-title').textContent = '新增收货地址';
+    document.getElementById('edit-address-id').value = '';
+    document.getElementById('address-name').value = '';
+    document.getElementById('address-phone').value = '';
+    document.getElementById('address-default').checked = false;
+    document.getElementById('address-error').style.display = 'none';
+    
+    loadProvinces('address-province');
+    document.getElementById('address-city').innerHTML = '<option value="">请选择城市</option>';
+    document.getElementById('address-district').innerHTML = '<option value="">请选择区县</option>';
+    
+    showModal('address');
+}
+
+function openAddressModalFromCheckout() {
+    isAddressModalFromCheckout = true;
+    openAddressModal();
+}
+
+function openAddressModalFromCartCheckout() {
+    isAddressModalFromCartCheckout = true;
+    openAddressModal();
+}
+
+async function editAddress(addressId) {
+    currentEditingAddressId = addressId;
+    isAddressModalFromCheckout = false;
+    isAddressModalFromCartCheckout = false;
+    
+    try {
+        const response = await fetch(`/api/addresses/${addressId}`);
+        const address = await response.json();
+        
+        if (!response.ok) {
+            showToast(address.error || '加载地址失败');
+            return;
+        }
+        
+        document.getElementById('address-modal-title').textContent = '编辑收货地址';
+        document.getElementById('edit-address-id').value = addressId;
+        document.getElementById('address-name').value = address.name;
+        document.getElementById('address-phone').value = address.phone;
+        document.getElementById('address-detail').value = address.detail_address;
+        document.getElementById('address-default').checked = address.is_default === 1;
+        document.getElementById('address-error').style.display = 'none';
+        
+        await loadProvinces('address-province');
+        
+        document.getElementById('address-province').value = address.province;
+        await loadCities(address.province, 'address-city', 'address-district');
+        
+        document.getElementById('address-city').value = address.city;
+        await loadDistricts(address.province, address.city, 'address-district');
+        
+        document.getElementById('address-district').value = address.district;
+        
+        showModal('address');
+    } catch (error) {
+        console.error('Edit address error:', error);
+        showToast('加载地址失败');
+    }
+}
+
+async function saveAddress(e) {
+    e.preventDefault();
+    
+    const name = document.getElementById('address-name').value.trim();
+    const phone = document.getElementById('address-phone').value.trim();
+    const province = document.getElementById('address-province').value;
+    const city = document.getElementById('address-city').value;
+    const district = document.getElementById('address-district').value;
+    const detail_address = document.getElementById('address-detail').value.trim();
+    const is_default = document.getElementById('address-default').checked ? 1 : 0;
+    
+    if (!name) {
+        showError('address-error', '请输入收货人姓名');
+        return;
+    }
+    
+    if (!phone || !/^1[3-9]\d{9}$/.test(phone)) {
+        showError('address-error', '请输入正确的手机号码');
+        return;
+    }
+    
+    if (!province || !city || !district) {
+        showError('address-error', '请选择完整的地区信息');
+        return;
+    }
+    
+    if (!detail_address) {
+        showError('address-error', '请输入详细地址');
+        return;
+    }
+    
+    const addressData = {
+        name,
+        phone,
+        province,
+        city,
+        district,
+        detail_address,
+        is_default
+    };
+    
+    try {
+        let response;
+        if (currentEditingAddressId) {
+            response = await fetch(`/api/addresses/${currentEditingAddressId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(addressData)
+            });
+        } else {
+            response = await fetch('/api/addresses', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(addressData)
+            });
+        }
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('address');
+            
+            if (isAddressModalFromCheckout) {
+                loadCheckoutAddresses();
+            } else if (isAddressModalFromCartCheckout) {
+                loadCartCheckoutAddresses();
+            } else {
+                loadAddresses();
+            }
+            
+            showToast(currentEditingAddressId ? '地址更新成功' : '地址添加成功');
+        } else {
+            showError('address-error', data.error);
+        }
+    } catch (error) {
+        console.error('Save address error:', error);
+        showError('address-error', '保存失败，请重试');
+    }
+}
+
+async function setDefaultAddress(addressId) {
+    try {
+        const response = await fetch(`/api/addresses/${addressId}/default`, {
+            method: 'PUT'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            loadAddresses();
+            showToast('已设为默认地址');
+        } else {
+            showToast(data.error || '设置失败');
+        }
+    } catch (error) {
+        console.error('Set default address error:', error);
+        showToast('设置失败，请重试');
+    }
+}
+
+async function deleteAddress(addressId) {
+    if (!confirm('确定要删除这个地址吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/addresses/${addressId}`, {
+            method: 'DELETE'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            loadAddresses();
+            showToast('地址已删除');
+        } else {
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete address error:', error);
+        showToast('删除失败，请重试');
+    }
+}
+
+async function calculateShippingFee(province) {
+    try {
+        const response = await fetch(`/api/shipping-fee?province=${encodeURIComponent(province)}`);
+        const data = await response.json();
+        
+        if (response.ok) {
+            return data.shipping_fee;
+        }
+        return 5;
+    } catch (error) {
+        console.error('Calculate shipping fee error:', error);
+        return 5;
+    }
+}
+
+async function loadCheckoutAddresses() {
+    try {
+        const response = await fetch('/api/addresses');
+        const addresses = await response.json();
+        
+        const container = document.getElementById('checkout-address-list');
+        const noAddress = document.getElementById('checkout-no-address');
+        
+        if (addresses.length === 0) {
+            container.innerHTML = '';
+            noAddress.style.display = 'block';
+            currentCheckoutAddress = null;
+            updateCheckoutShippingFee(null);
+        } else {
+            noAddress.style.display = 'none';
+            
+            container.innerHTML = addresses.map((address, index) => {
+                const isSelected = (index === 0 && currentCheckoutAddress === null) || 
+                                   (currentCheckoutAddress && currentCheckoutAddress.id === address.id);
+                
+                if (isSelected) {
+                    currentCheckoutAddress = address;
+                    updateCheckoutShippingFee(address.province);
+                }
+                
+                return `
+                    <div class="address-option ${isSelected ? 'selected' : ''}" 
+                         onclick="selectCheckoutAddress(${JSON.stringify(address).replace(/"/g, '&quot;')})">
+                        <div class="address-radio"></div>
+                        <div class="address-info">
+                            <div class="address-header">
+                                <span class="address-name">${address.name}</span>
+                                <span class="address-phone">${address.phone}</span>
+                                ${address.is_default ? '<span class="default-badge">默认</span>' : ''}
+                            </div>
+                            <div class="address-detail">
+                                ${address.province} ${address.city} ${address.district} ${address.detail_address}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (error) {
+        console.error('Load checkout addresses error:', error);
+    }
+}
+
+function selectCheckoutAddress(addressData) {
+    currentCheckoutAddress = addressData;
+    
+    document.querySelectorAll('#checkout-address-list .address-option').forEach((el, index) => {
+        el.classList.remove('selected');
+    });
+    
+    event.currentTarget.classList.add('selected');
+    updateCheckoutShippingFee(addressData.province);
+}
+
+async function updateCheckoutShippingFee(province) {
+    let shippingFee = 0;
+    if (province) {
+        shippingFee = await calculateShippingFee(province);
+    }
+    
+    document.getElementById('checkout-shipping-fee').textContent = `¥${shippingFee.toFixed(2)}`;
+    
+    const productTotal = pendingOrder ? pendingOrder.total_price : 0;
+    const finalTotal = productTotal + shippingFee;
+    
+    document.getElementById('checkout-final-total').textContent = finalTotal.toFixed(2);
+    updateCheckoutButtonStatus(finalTotal);
+}
+
+function updateCheckoutButtonStatus(finalTotal) {
+    const balanceRow = document.getElementById('balance-row');
+    const payBtn = document.getElementById('pay-btn');
+    const rechargeBtn = document.getElementById('recharge-btn');
+    
+    const hasAddress = currentCheckoutAddress !== null;
+    
+    if (!hasAddress) {
+        payBtn.disabled = true;
+        payBtn.style.opacity = '0.5';
+        return;
+    }
+    
+    payBtn.disabled = false;
+    payBtn.style.opacity = '1';
+    
+    if (currentUser && currentUser.balance >= finalTotal) {
+        balanceRow.style.display = 'none';
+        payBtn.style.display = 'inline-block';
+        rechargeBtn.style.display = 'none';
+    } else {
+        const diff = finalTotal - (currentUser ? currentUser.balance : 0);
+        document.getElementById('checkout-diff').textContent = diff.toFixed(2);
+        balanceRow.style.display = 'flex';
+        payBtn.style.display = 'none';
+        rechargeBtn.style.display = 'inline-block';
+    }
+}
+
+async function loadCartCheckoutAddresses() {
+    try {
+        const response = await fetch('/api/addresses');
+        const addresses = await response.json();
+        
+        const container = document.getElementById('cart-checkout-address-list');
+        const noAddress = document.getElementById('cart-checkout-no-address');
+        
+        if (addresses.length === 0) {
+            container.innerHTML = '';
+            noAddress.style.display = 'block';
+            currentCartCheckoutAddress = null;
+            updateCartCheckoutShippingFee(null);
+        } else {
+            noAddress.style.display = 'none';
+            
+            container.innerHTML = addresses.map((address, index) => {
+                const isSelected = (index === 0 && currentCartCheckoutAddress === null) || 
+                                   (currentCartCheckoutAddress && currentCartCheckoutAddress.id === address.id);
+                
+                if (isSelected) {
+                    currentCartCheckoutAddress = address;
+                    updateCartCheckoutShippingFee(address.province);
+                }
+                
+                return `
+                    <div class="address-option ${isSelected ? 'selected' : ''}" 
+                         onclick="selectCartCheckoutAddress(${JSON.stringify(address).replace(/"/g, '&quot;')})">
+                        <div class="address-radio"></div>
+                        <div class="address-info">
+                            <div class="address-header">
+                                <span class="address-name">${address.name}</span>
+                                <span class="address-phone">${address.phone}</span>
+                                ${address.is_default ? '<span class="default-badge">默认</span>' : ''}
+                            </div>
+                            <div class="address-detail">
+                                ${address.province} ${address.city} ${address.district} ${address.detail_address}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (error) {
+        console.error('Load cart checkout addresses error:', error);
+    }
+}
+
+function selectCartCheckoutAddress(addressData) {
+    currentCartCheckoutAddress = addressData;
+    
+    document.querySelectorAll('#cart-checkout-address-list .address-option').forEach((el, index) => {
+        el.classList.remove('selected');
+    });
+    
+    event.currentTarget.classList.add('selected');
+    updateCartCheckoutShippingFee(addressData.province);
+}
+
+async function updateCartCheckoutShippingFee(province) {
+    let shippingFee = 0;
+    if (province) {
+        shippingFee = await calculateShippingFee(province);
+    }
+    
+    document.getElementById('cart-checkout-shipping-fee').textContent = `¥${shippingFee.toFixed(2)}`;
+    
+    const productTotal = pendingCartCheckout ? pendingCartCheckout.totalPrice : 0;
+    const finalTotal = productTotal + shippingFee;
+    
+    document.getElementById('cart-checkout-final-total').textContent = finalTotal.toFixed(2);
+    updateCartCheckoutButtonStatus(finalTotal);
+}
+
+function updateCartCheckoutButtonStatus(finalTotal) {
+    const balanceRow = document.getElementById('cart-balance-row');
+    const payBtn = document.getElementById('cart-pay-btn');
+    const rechargeBtn = document.getElementById('cart-recharge-btn');
+    
+    const hasAddress = currentCartCheckoutAddress !== null;
+    
+    if (!hasAddress) {
+        payBtn.disabled = true;
+        payBtn.style.opacity = '0.5';
+        return;
+    }
+    
+    payBtn.disabled = false;
+    payBtn.style.opacity = '1';
+    
+    if (currentUser && currentUser.balance >= finalTotal) {
+        balanceRow.style.display = 'none';
+        payBtn.style.display = 'inline-block';
+        rechargeBtn.style.display = 'none';
+    } else {
+        const diff = finalTotal - (currentUser ? currentUser.balance : 0);
+        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
+        balanceRow.style.display = 'flex';
+        payBtn.style.display = 'none';
+        rechargeBtn.style.display = 'inline-block';
+    }
+}
+
+function showCartCheckoutModal() {
+    currentCartCheckoutAddress = null;
+    loadCartCheckoutAddresses();
+}
+
+async function openOrderAddressModal(orderId, order) {
+    document.getElementById('edit-order-id').value = orderId;
+    document.getElementById('order-address-error').style.display = 'none';
+    
+    if (order.address_name) {
+        document.getElementById('current-order-address').innerHTML = `
+            <div><strong>${order.address_name}</strong> ${order.address_phone}</div>
+            <div>${order.address_province || ''} ${order.address_city || ''} ${order.address_district || ''} ${order.address_detail || ''}</div>
+        `;
+    } else {
+        document.getElementById('current-order-address').innerHTML = '<span style="color: #999;">暂无地址</span>';
+    }
+    
+    document.getElementById('order-address-name').value = '';
+    document.getElementById('order-address-phone').value = '';
+    document.getElementById('order-address-detail').value = '';
+    
+    await loadProvinces('order-address-province');
+    document.getElementById('order-address-city').innerHTML = '<option value="">请选择城市</option>';
+    document.getElementById('order-address-district').innerHTML = '<option value="">请选择区县</option>';
+    
+    loadExistingAddressesForOrder();
+    
+    showModal('order-address');
+}
+
+async function loadExistingAddressesForOrder() {
+    try {
+        const response = await fetch('/api/addresses');
+        const addresses = await response.json();
+        
+        const container = document.getElementById('existing-addresses-list');
+        
+        if (addresses.length === 0) {
+            container.innerHTML = '<p style="color: #999; font-size: 13px;">暂无已保存的地址</p>';
+        } else {
+            container.innerHTML = addresses.map(address => `
+                <div class="address-option" onclick="selectExistingAddressForOrder(${JSON.stringify(address).replace(/"/g, '&quot;')})">
+                    <div class="address-radio"></div>
+                    <div class="address-info">
+                        <div class="address-header">
+                            <span class="address-name">${address.name}</span>
+                            <span class="address-phone">${address.phone}</span>
+                            ${address.is_default ? '<span class="default-badge">默认</span>' : ''}
+                        </div>
+                        <div class="address-detail">
+                            ${address.province} ${address.city} ${address.district} ${address.detail_address}
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+    } catch (error) {
+        console.error('Load existing addresses error:', error);
+    }
+}
+
+async function selectExistingAddressForOrder(address) {
+    document.querySelectorAll('#existing-addresses-list .address-option').forEach(el => {
+        el.classList.remove('selected');
+    });
+    
+    event.currentTarget.classList.add('selected');
+    
+    document.getElementById('order-address-name').value = address.name;
+    document.getElementById('order-address-phone').value = address.phone;
+    document.getElementById('order-address-detail').value = address.detail_address;
+    
+    document.getElementById('order-address-province').value = address.province;
+    await loadCities(address.province, 'order-address-city', 'order-address-district');
+    
+    document.getElementById('order-address-city').value = address.city;
+    await loadDistricts(address.province, address.city, 'order-address-district');
+    
+    document.getElementById('order-address-district').value = address.district;
+}
+
+async function handleOrderAddressSubmit(e) {
+    e.preventDefault();
+    
+    const orderId = document.getElementById('edit-order-id').value;
+    const name = document.getElementById('order-address-name').value.trim();
+    const phone = document.getElementById('order-address-phone').value.trim();
+    const province = document.getElementById('order-address-province').value;
+    const city = document.getElementById('order-address-city').value;
+    const district = document.getElementById('order-address-district').value;
+    const detail_address = document.getElementById('order-address-detail').value.trim();
+    
+    if (!name || !phone || !province || !city || !district || !detail_address) {
+        showError('order-address-error', '请填写完整的地址信息');
+        return;
+    }
+    
+    if (!/^1[3-9]\d{9}$/.test(phone)) {
+        showError('order-address-error', '请输入正确的手机号码');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/orders/${orderId}/address`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name,
+                phone,
+                province,
+                city,
+                district,
+                detail_address
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('order-address');
+            loadOrders(currentOrderFilter);
+            showToast('订单地址已更新');
+        } else {
+            showError('order-address-error', data.error);
+        }
+    } catch (error) {
+        console.error('Update order address error:', error);
+        showError('order-address-error', '更新失败，请重试');
+    }
+}
+
+async function loadSellerNotifications() {
+    try {
+        const response = await fetch('/api/seller/notifications');
+        const data = await response.json();
+        
+        const container = document.getElementById('seller-notifications-container');
+        
+        if (!data.notifications || data.notifications.length === 0) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="icon">🔔</div>
+                    <p>暂无通知</p>
+                </div>
+            `;
+            return;
+        }
+        
+        container.innerHTML = data.notifications.map(notification => `
+            <div class="notification-card ${notification.is_read === 0 ? 'unread' : ''}" 
+                 data-id="${notification.id}"
+                 onclick="markNotificationRead(${notification.id})">
+                <div class="notification-header">
+                    <span class="notification-type">${notification.type === 'address_change' ? '地址变更' : '系统通知'}</span>
+                    <span class="notification-time">${new Date(notification.created_at).toLocaleString('zh-CN')}</span>
+                </div>
+                <h4 class="notification-title">${notification.title}</h4>
+                <p class="notification-content">${notification.content || ''}</p>
+                ${notification.order_id ? `
+                    <div class="notification-order">
+                        <img src="${notification.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 40 40%22><rect fill=%22%23f0f0f0%22 width=%2240%22 height=%2240%22/></svg>'}" 
+                             alt="${notification.product_name || ''}" 
+                             class="notification-order-image">
+                        <div class="notification-order-info">
+                            <span class="product-name">${notification.product_name || ''}</span>
+                            <span class="order-id">订单号: #${notification.order_id}</span>
+                        </div>
+                    </div>
+                ` : ''}
+            </div>
+        `).join('');
+        
+        loadSellerNotificationBadge();
+    } catch (error) {
+        console.error('Load seller notifications error:', error);
+    }
+}
+
+async function loadSellerNotificationBadge() {
+    try {
+        const response = await fetch('/api/seller/notifications/unread-count');
+        const data = await response.json();
+        
+        const badge = document.getElementById('seller-notification-badge');
+        
+        if (data.unread_count > 0) {
+            badge.textContent = data.unread_count;
+            badge.style.display = 'inline-block';
+        } else {
+            badge.style.display = 'none';
+        }
+    } catch (error) {
+        console.error('Load notification badge error:', error);
+    }
+}
+
+async function markNotificationRead(notificationId) {
+    try {
+        const response = await fetch(`/api/seller/notifications/${notificationId}/read`, {
+            method: 'PUT'
+        });
+        
+        if (response.ok) {
+            const notificationEl = document.querySelector(`.notification-card[data-id="${notificationId}"]`);
+            if (notificationEl) {
+                notificationEl.classList.remove('unread');
+            }
+            loadSellerNotificationBadge();
+        }
+    } catch (error) {
+        console.error('Mark notification read error:', error);
+    }
+}
+
+async function markAllNotificationsRead() {
+    try {
+        const response = await fetch('/api/seller/notifications/read-all', {
+            method: 'PUT'
+        });
+        
+        if (response.ok) {
+            document.querySelectorAll('.notification-card').forEach(el => {
+                el.classList.remove('unread');
+            });
+            loadSellerNotificationBadge();
+            showToast('已全部标记为已读');
+        }
+    } catch (error) {
+        console.error('Mark all read error:', error);
+        showToast('操作失败，请重试');
+    }
+}
+
+function setupAddressEventListeners() {
+    const addressForm = document.getElementById('address-form');
+    if (addressForm) {
+        addressForm.addEventListener('submit', saveAddress);
+    }
+    
+    const orderAddressForm = document.getElementById('order-address-form');
+    if (orderAddressForm) {
+        orderAddressForm.addEventListener('submit', handleOrderAddressSubmit);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    setupAddressEventListeners();
+});
 
