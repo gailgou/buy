@@ -1240,14 +1240,16 @@ async function performSearch() {
         const response = await fetch(`/api/products/search?keyword=${encodeURIComponent(keyword)}`);
         if (response.ok) {
             const products = await response.json();
+            
+            document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
+            document.getElementById('shop-page').style.display = 'block';
+            
             renderProducts(products, 'products-grid', false);
             
             const pageTitle = document.querySelector('#shop-page .page-title');
             if (pageTitle) {
                 pageTitle.textContent = `搜索结果: "${keyword}"`;
             }
-            
-            showPage('shop');
             
             if (dropdown) dropdown.style.display = 'none';
             
