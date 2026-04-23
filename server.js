@@ -1105,7 +1105,7 @@ function calculatePromotionDiscount(totalAmount, promotions, selectedPromotionId
 
 app.get('/api/promotions', isAdmin, async (req, res) => {
     try {
-        const { status, is_stackable } = req.query;
+        const { status, time_filter } = req.query;
         let sql = 'SELECT * FROM promotions WHERE 1=1';
         let params = [];
 
@@ -1114,9 +1114,17 @@ app.get('/api/promotions', isAdmin, async (req, res) => {
             params.push(parseInt(status));
         }
 
-        if (is_stackable !== undefined) {
-            sql += ' AND is_stackable = ?';
-            params.push(parseInt(is_stackable));
+        if (time_filter === 'not_started') {
+            sql += ' AND start_time > ?';
+            params.push(new Date().toISOString());
+        } else if (time_filter === 'active') {
+            sql += ' AND start_time <= ? AND end_time >= ? AND status = 1';
+            const now = new Date().toISOString();
+            params.push(now);
+            params.push(now);
+        } else if (time_filter === 'expired') {
+            sql += ' AND end_time < ?';
+            params.push(new Date().toISOString());
         }
 
         sql += ' ORDER BY created_at DESC';

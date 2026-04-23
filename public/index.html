@@ -133,13 +133,10 @@
                 </div>
                 <div class="order-filter-tabs">
                     <button class="filter-btn active" onclick="filterPromotions('all')">全部活动</button>
-                    <button class="filter-btn" onclick="filterPromotions('status', 'active')">进行中</button>
+                    <button class="filter-btn" onclick="filterPromotions('time', 'not_started')">未开始</button>
+                    <button class="filter-btn" onclick="filterPromotions('time', 'active')">进行中</button>
+                    <button class="filter-btn" onclick="filterPromotions('time', 'expired')">已过期</button>
                     <button class="filter-btn" onclick="filterPromotions('status', 'inactive')">已禁用</button>
-                </div>
-                <div class="order-filter-tabs">
-                    <button class="filter-btn active" onclick="filterPromotions('all')">全部类型</button>
-                    <button class="filter-btn" onclick="filterPromotions('type', 'stackable')">可叠加</button>
-                    <button class="filter-btn" onclick="filterPromotions('type', 'non_stackable')">不可叠加</button>
                 </div>
                 <div id="admin-promotions-container"></div>
             </div>

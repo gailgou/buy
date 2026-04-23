@@ -327,21 +327,25 @@ function renderActivePromotions(promotions) {
     `).join('');
 }
 
-async function loadAdminPromotions(status = null, isStackable = null) {
+async function loadAdminPromotions(filterType = null, filterValue = null) {
     try {
         let url = '/api/promotions';
         let params = [];
         
-        if (status === 'active') {
-            params.push('status=1');
-        } else if (status === 'inactive') {
-            params.push('status=0');
-        }
-        
-        if (isStackable === 'stackable') {
-            params.push('is_stackable=1');
-        } else if (isStackable === 'non_stackable') {
-            params.push('is_stackable=0');
+        if (filterType === 'status') {
+            if (filterValue === 'active') {
+                params.push('status=1');
+            } else if (filterValue === 'inactive') {
+                params.push('status=0');
+            }
+        } else if (filterType === 'time') {
+            if (filterValue === 'not_started') {
+                params.push('time_filter=not_started');
+            } else if (filterValue === 'active') {
+                params.push('time_filter=active');
+            } else if (filterValue === 'expired') {
+                params.push('time_filter=expired');
+            }
         }
         
         if (params.length > 0) {
@@ -421,12 +425,10 @@ function filterPromotions(filterType, filterValue) {
     buttons.forEach(btn => btn.classList.remove('active'));
     event.target.classList.add('active');
     
-    if (filterType === 'status') {
-        loadAdminPromotions(filterValue, null);
-    } else if (filterType === 'type') {
-        loadAdminPromotions(null, filterValue);
-    } else {
+    if (filterType === 'all') {
         loadAdminPromotions();
+    } else if (filterType === 'status' || filterType === 'time') {
+        loadAdminPromotions(filterType, filterValue);
     }
 }
 
