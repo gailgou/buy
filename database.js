@@ -85,6 +85,67 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS hot_keywords (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL UNIQUE,
+      sort_order INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS gray_keywords (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL UNIQUE,
+      sort_order INTEGER DEFAULT 0,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS search_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      keyword TEXT NOT NULL,
+      user_id INTEGER,
+      session_id TEXT,
+      searched_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  const hotKeywordsCheck = await getQuery('SELECT COUNT(*) as count FROM hot_keywords');
+  if (hotKeywordsCheck.count === 0) {
+    const hotKeywords = [
+      { keyword: '手机', sort_order: 1 },
+      { keyword: '耳机', sort_order: 2 },
+      { keyword: '键盘', sort_order: 3 },
+      { keyword: '手表', sort_order: 4 },
+      { keyword: '平板电脑', sort_order: 5 }
+    ];
+    for (const kw of hotKeywords) {
+      await runQuery(`
+        INSERT INTO hot_keywords (keyword, sort_order, is_active)
+        VALUES (?, ?, 1)
+      `, [kw.keyword, kw.sort_order]);
+    }
+  }
+
+  const grayKeywordsCheck = await getQuery('SELECT COUNT(*) as count FROM gray_keywords');
+  if (grayKeywordsCheck.count === 0) {
+    const grayKeywords = [
+      { keyword: '搜索商品', sort_order: 1 }
+    ];
+    for (const kw of grayKeywords) {
+      await runQuery(`
+        INSERT INTO gray_keywords (keyword, sort_order, is_active)
+        VALUES (?, ?, 1)
+      `, [kw.keyword, kw.sort_order]);
+    }
+  }
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
