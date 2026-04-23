@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
     loadProducts();
     loadCart();
+    loadGrayKeyword();
     setupEventListeners();
 });
 
@@ -19,6 +20,28 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('keyword-form').addEventListener('submit', handleKeywordSubmit);
+
+    const searchInput = document.getElementById('search-input');
+    if (searchInput) {
+        searchInput.addEventListener('focus', showSearchDropdown);
+        searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                performSearch();
+            }
+        });
+    }
+
+    document.addEventListener('click', (e) => {
+        const searchContainer = document.getElementById('search-container');
+        const searchDropdown = document.getElementById('search-dropdown');
+        
+        if (searchContainer && searchDropdown) {
+            if (!searchContainer.contains(e.target)) {
+                searchDropdown.style.display = 'none';
+            }
+        }
+    });
 }
 
 async function checkAuth() {
@@ -54,19 +77,6 @@ function setLoggedInUser(user) {
         document.getElementById('admin-btn').style.display = 'inline-block';
     } else {
         document.getElementById('admin-btn').style.display = 'none';
-    }
-}
-
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
-    
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
     }
 }
 
@@ -257,42 +267,6 @@ async function loadAdminProducts() {
     } catch (error) {
         console.error('Load admin products error:', error);
     }
-}
-
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                `}
-            </div>
-        </div>
-    `).join('');
 }
 
 async function viewProduct(productId) {
@@ -1157,5 +1131,357 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    }
+}
+
+async function loadGrayKeyword() {
+    try {
+        const response = await fetch('/api/gray-keywords/active');
+        if (response.ok) {
+            const keywords = await response.json();
+            const searchInput = document.getElementById('search-input');
+            if (searchInput && keywords.length > 0) {
+                searchInput.placeholder = keywords[0].keyword;
+            }
+        }
+    } catch (error) {
+        console.error('Load gray keyword error:', error);
+    }
+}
+
+async function loadHotKeywords() {
+    try {
+        const response = await fetch('/api/hot-keywords/active');
+        if (response.ok) {
+            const keywords = await response.json();
+            renderHotKeywords(keywords);
+        }
+    } catch (error) {
+        console.error('Load hot keywords error:', error);
+    }
+}
+
+function renderHotKeywords(keywords) {
+    const section = document.getElementById('hot-keywords-section');
+    const list = document.getElementById('hot-keywords-list');
+    
+    if (!section || !list) return;
+    
+    if (keywords.length === 0) {
+        section.style.display = 'none';
+        return;
+    }
+    
+    section.style.display = 'block';
+    list.innerHTML = keywords.map(kw => `
+        <span class="hot-keyword-tag" onclick="searchWithKeyword('${kw.keyword.replace(/'/g, "\\'")}')">${kw.keyword}</span>
+    `).join('');
+}
+
+async function loadSearchHistory() {
+    try {
+        const response = await fetch('/api/search-history');
+        if (response.ok) {
+            const history = await response.json();
+            renderSearchHistory(history);
+        }
+    } catch (error) {
+        console.error('Load search history error:', error);
+    }
+}
+
+function renderSearchHistory(history) {
+    const section = document.getElementById('search-history-section');
+    const list = document.getElementById('search-history-list');
+    
+    if (!section || !list) return;
+    
+    if (history.length === 0) {
+        section.style.display = 'none';
+        return;
+    }
+    
+    section.style.display = 'block';
+    list.innerHTML = history.map(item => `
+        <span class="history-keyword-tag" onclick="searchWithKeyword('${item.keyword.replace(/'/g, "\\'")}')">${item.keyword}</span>
+    `).join('');
+}
+
+async function showSearchDropdown() {
+    const dropdown = document.getElementById('search-dropdown');
+    if (dropdown) {
+        await loadHotKeywords();
+        await loadSearchHistory();
+        dropdown.style.display = 'block';
+    }
+}
+
+async function performSearch() {
+    const searchInput = document.getElementById('search-input');
+    const dropdown = document.getElementById('search-dropdown');
+    let keyword = searchInput ? searchInput.value.trim() : '';
+    
+    if (!keyword) {
+        const placeholder = searchInput ? searchInput.placeholder : '';
+        if (placeholder && placeholder !== '搜索商品') {
+            keyword = placeholder;
+        }
+    }
+    
+    if (!keyword) {
+        await loadProducts();
+        if (dropdown) dropdown.style.display = 'none';
+        return;
+    }
+    
+    try {
+        await saveSearchHistory(keyword);
+        
+        const response = await fetch(`/api/products/search?keyword=${encodeURIComponent(keyword)}`);
+        if (response.ok) {
+            const products = await response.json();
+            
+            document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
+            document.getElementById('shop-page').style.display = 'block';
+            
+            renderProducts(products, 'products-grid', false);
+            
+            const pageTitle = document.querySelector('#shop-page .page-title');
+            if (pageTitle) {
+                pageTitle.textContent = `搜索结果: "${keyword}"`;
+            }
+            
+            if (dropdown) dropdown.style.display = 'none';
+            
+            showToast(`找到 ${products.length} 个商品`);
+        }
+    } catch (error) {
+        console.error('Search error:', error);
+        showToast('搜索失败，请重试');
+    }
+}
+
+async function searchWithKeyword(keyword) {
+    const searchInput = document.getElementById('search-input');
+    if (searchInput) {
+        searchInput.value = keyword;
+    }
+    await performSearch();
+}
+
+async function saveSearchHistory(keyword) {
+    try {
+        await fetch('/api/search-history', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ keyword: keyword })
+        });
+    } catch (error) {
+        console.error('Save search history error:', error);
+    }
+}
+
+async function clearSearchHistory() {
+    if (!confirm('确定要清空搜索历史吗？')) return;
+    
+    try {
+        const response = await fetch('/api/search-history', {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            await loadSearchHistory();
+            showToast('搜索历史已清空');
+        }
+    } catch (error) {
+        console.error('Clear search history error:', error);
+        showToast('清空失败，请重试');
+    }
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.admin-section').forEach(sec => sec.style.display = 'none');
+    
+    event.target.classList.add('active');
+    
+    if (tab === 'products') {
+        document.getElementById('admin-products-section').style.display = 'block';
+        loadAdminProducts();
+    } else if (tab === 'hot-keywords') {
+        document.getElementById('admin-hot-keywords-section').style.display = 'block';
+        loadHotKeywordsAdmin();
+    } else if (tab === 'gray-keywords') {
+        document.getElementById('admin-gray-keywords-section').style.display = 'block';
+        loadGrayKeywordsAdmin();
+    }
+}
+
+async function loadHotKeywordsAdmin() {
+    try {
+        const response = await fetch('/api/hot-keywords');
+        if (response.ok) {
+            const keywords = await response.json();
+            renderKeywordsAdmin(keywords, 'hot-keywords-table', 'hot');
+        }
+    } catch (error) {
+        console.error('Load hot keywords admin error:', error);
+    }
+}
+
+async function loadGrayKeywordsAdmin() {
+    try {
+        const response = await fetch('/api/gray-keywords');
+        if (response.ok) {
+            const keywords = await response.json();
+            renderKeywordsAdmin(keywords, 'gray-keywords-table', 'gray');
+        }
+    } catch (error) {
+        console.error('Load gray keywords admin error:', error);
+    }
+}
+
+function renderKeywordsAdmin(keywords, containerId, type) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    
+    if (keywords.length === 0) {
+        container.innerHTML = `
+            <div class="empty-keywords">
+                <div class="icon">📝</div>
+                <p>暂无${type === 'hot' ? '热' : '灰'}词</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = `
+        <table>
+            <thead>
+                <tr>
+                    <th>关键词</th>
+                    <th>排序</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${keywords.map(kw => `
+                    <tr>
+                        <td>${kw.keyword}</td>
+                        <td>${kw.sort_order}</td>
+                        <td>
+                            <span class="keyword-status ${kw.is_active ? 'active' : 'inactive'}">
+                                ${kw.is_active ? '启用' : '禁用'}
+                            </span>
+                        </td>
+                        <td>${new Date(kw.created_at).toLocaleString('zh-CN')}</td>
+                        <td>
+                            <div class="keyword-actions">
+                                <button class="btn btn-secondary" onclick="editKeyword(${kw.id}, '${kw.keyword}', ${kw.sort_order}, ${kw.is_active}, '${type}')">编辑</button>
+                                <button class="btn btn-danger" onclick="deleteKeyword(${kw.id}, '${type}')">删除</button>
+                            </div>
+                        </td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function showAddKeywordModal(type) {
+    document.getElementById('keyword-edit-id').value = '';
+    document.getElementById('keyword-type').value = type;
+    document.getElementById('keyword-text').value = '';
+    document.getElementById('keyword-sort-order').value = '0';
+    document.getElementById('keyword-is-active').checked = true;
+    document.getElementById('keyword-modal-title').textContent = `添加${type === 'hot' ? '热' : '灰'}词`;
+    clearErrors();
+    showModal('keyword');
+}
+
+function editKeyword(id, keyword, sortOrder, isActive, type) {
+    document.getElementById('keyword-edit-id').value = id;
+    document.getElementById('keyword-type').value = type;
+    document.getElementById('keyword-text').value = keyword;
+    document.getElementById('keyword-sort-order').value = sortOrder;
+    document.getElementById('keyword-is-active').checked = isActive === 1 || isActive === true;
+    document.getElementById('keyword-modal-title').textContent = `编辑${type === 'hot' ? '热' : '灰'}词`;
+    clearErrors();
+    showModal('keyword');
+}
+
+async function deleteKeyword(id, type) {
+    if (!confirm('确定要删除这个关键词吗？')) return;
+    
+    try {
+        const url = type === 'hot' ? `/api/hot-keywords/${id}` : `/api/gray-keywords/${id}`;
+        const response = await fetch(url, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            if (type === 'hot') {
+                loadHotKeywordsAdmin();
+            } else {
+                loadGrayKeywordsAdmin();
+            }
+            showToast('删除成功');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete keyword error:', error);
+        showToast('删除失败，请重试');
+    }
+}
+
+async function handleKeywordSubmit(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('keyword-edit-id').value;
+    const type = document.getElementById('keyword-type').value;
+    const keyword = document.getElementById('keyword-text').value.trim();
+    const sortOrder = parseInt(document.getElementById('keyword-sort-order').value) || 0;
+    const isActive = document.getElementById('keyword-is-active').checked ? 1 : 0;
+    
+    if (!keyword) {
+        showError('keyword-error', '关键词不能为空');
+        return;
+    }
+    
+    try {
+        const url = type === 'hot' ? '/api/hot-keywords' : '/api/gray-keywords';
+        const method = editId ? 'PUT' : 'POST';
+        const finalUrl = editId ? `${url}/${editId}` : url;
+        
+        const response = await fetch(finalUrl, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                keyword: keyword,
+                sort_order: sortOrder,
+                is_active: isActive
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('keyword');
+            if (type === 'hot') {
+                loadHotKeywordsAdmin();
+            } else {
+                loadGrayKeywordsAdmin();
+            }
+            showToast(editId ? '更新成功' : '添加成功');
+        } else {
+            showError('keyword-error', data.error);
+        }
+    } catch (error) {
+        console.error('Keyword submit error:', error);
+        showError('keyword-error', '操作失败，请重试');
     }
 }

@@ -170,6 +170,29 @@ app.get('/api/products', async (req, res) => {
     }
 });
 
+app.get('/api/products/search', async (req, res) => {
+    try {
+        const { keyword } = req.query;
+        
+        if (!keyword || keyword.trim() === '') {
+            const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+            return res.json(products);
+        }
+
+        const searchKeyword = `%${keyword.trim()}%`;
+        const products = await allQuery(`
+            SELECT * FROM products 
+            WHERE name LIKE ? OR description LIKE ?
+            ORDER BY created_at DESC
+        `, [searchKeyword, searchKeyword]);
+
+        res.json(products);
+    } catch (error) {
+        console.error('Search error:', error);
+        res.status(500).json({ error: '搜索失败' });
+    }
+});
+
 app.get('/api/products/:id', async (req, res) => {
     try {
         const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
@@ -706,6 +729,332 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+app.get('/api/hot-keywords', isAdmin, async (req, res) => {
+    try {
+        const keywords = await allQuery(`
+            SELECT * FROM hot_keywords 
+            ORDER BY sort_order ASC, created_at ASC
+        `);
+        res.json(keywords);
+    } catch (error) {
+        res.status(500).json({ error: '获取热词列表失败' });
+    }
+});
+
+app.get('/api/hot-keywords/active', async (req, res) => {
+    try {
+        const keywords = await allQuery(`
+            SELECT * FROM hot_keywords 
+            WHERE is_active = 1 
+            ORDER BY sort_order ASC, created_at ASC
+        `);
+        res.json(keywords);
+    } catch (error) {
+        res.status(500).json({ error: '获取热词列表失败' });
+    }
+});
+
+app.post('/api/hot-keywords', isAdmin, async (req, res) => {
+    const { keyword, sort_order } = req.body;
+    
+    if (!keyword || keyword.trim() === '') {
+        return res.status(400).json({ error: '热词不能为空' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO hot_keywords (keyword, sort_order, is_active)
+            VALUES (?, ?, 1)
+        `, [keyword.trim(), parseInt(sort_order) || 0]);
+
+        res.json({ success: true, id: result.lastID });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '该热词已存在' });
+        } else {
+            res.status(500).json({ error: '添加热词失败' });
+        }
+    }
+});
+
+app.put('/api/hot-keywords/:id', isAdmin, async (req, res) => {
+    const { id } = req.params;
+    const { keyword, sort_order, is_active } = req.body;
+
+    try {
+        const existingKeyword = await getQuery('SELECT * FROM hot_keywords WHERE id = ?', [id]);
+        if (!existingKeyword) {
+            return res.status(404).json({ error: '热词不存在' });
+        }
+
+        await runQuery(`
+            UPDATE hot_keywords 
+            SET keyword = ?, sort_order = ?, is_active = ?
+            WHERE id = ?
+        `, [
+            keyword !== undefined ? keyword.trim() : existingKeyword.keyword,
+            sort_order !== undefined ? parseInt(sort_order) : existingKeyword.sort_order,
+            is_active !== undefined ? (is_active ? 1 : 0) : existingKeyword.is_active,
+            id
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '该热词已存在' });
+        } else {
+            res.status(500).json({ error: '更新热词失败' });
+        }
+    }
+});
+
+app.delete('/api/hot-keywords/:id', isAdmin, async (req, res) => {
+    const { id } = req.params;
+
+    try {
+        const result = await runQuery('DELETE FROM hot_keywords WHERE id = ?', [id]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '热词不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除热词失败' });
+    }
+});
+
+app.get('/api/gray-keywords', isAdmin, async (req, res) => {
+    try {
+        const keywords = await allQuery(`
+            SELECT * FROM gray_keywords 
+            ORDER BY sort_order ASC, created_at ASC
+        `);
+        res.json(keywords);
+    } catch (error) {
+        res.status(500).json({ error: '获取灰词列表失败' });
+    }
+});
+
+app.get('/api/gray-keywords/active', async (req, res) => {
+    try {
+        const keywords = await allQuery(`
+            SELECT * FROM gray_keywords 
+            WHERE is_active = 1 
+            ORDER BY sort_order ASC, created_at ASC
+        `);
+        res.json(keywords);
+    } catch (error) {
+        res.status(500).json({ error: '获取灰词列表失败' });
+    }
+});
+
+app.post('/api/gray-keywords', isAdmin, async (req, res) => {
+    const { keyword, sort_order } = req.body;
+    
+    if (!keyword || keyword.trim() === '') {
+        return res.status(400).json({ error: '灰词不能为空' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO gray_keywords (keyword, sort_order, is_active)
+            VALUES (?, ?, 1)
+        `, [keyword.trim(), parseInt(sort_order) || 0]);
+
+        res.json({ success: true, id: result.lastID });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '该灰词已存在' });
+        } else {
+            res.status(500).json({ error: '添加灰词失败' });
+        }
+    }
+});
+
+app.put('/api/gray-keywords/:id', isAdmin, async (req, res) => {
+    const { id } = req.params;
+    const { keyword, sort_order, is_active } = req.body;
+
+    try {
+        const existingKeyword = await getQuery('SELECT * FROM gray_keywords WHERE id = ?', [id]);
+        if (!existingKeyword) {
+            return res.status(404).json({ error: '灰词不存在' });
+        }
+
+        await runQuery(`
+            UPDATE gray_keywords 
+            SET keyword = ?, sort_order = ?, is_active = ?
+            WHERE id = ?
+        `, [
+            keyword !== undefined ? keyword.trim() : existingKeyword.keyword,
+            sort_order !== undefined ? parseInt(sort_order) : existingKeyword.sort_order,
+            is_active !== undefined ? (is_active ? 1 : 0) : existingKeyword.is_active,
+            id
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '该灰词已存在' });
+        } else {
+            res.status(500).json({ error: '更新灰词失败' });
+        }
+    }
+});
+
+app.delete('/api/gray-keywords/:id', isAdmin, async (req, res) => {
+    const { id } = req.params;
+
+    try {
+        const result = await runQuery('DELETE FROM gray_keywords WHERE id = ?', [id]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '灰词不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除灰词失败' });
+    }
+});
+
+app.get('/api/search-history', async (req, res) => {
+    try {
+        let historyItems;
+        
+        if (req.session && req.session.userId) {
+            historyItems = await allQuery(`
+                SELECT DISTINCT keyword, MAX(searched_at) as last_search
+                FROM search_history 
+                WHERE user_id = ?
+                GROUP BY keyword
+                ORDER BY last_search DESC
+                LIMIT 10
+            `, [req.session.userId]);
+        } else if (req.session && req.session.sessionId) {
+            historyItems = await allQuery(`
+                SELECT DISTINCT keyword, MAX(searched_at) as last_search
+                FROM search_history 
+                WHERE session_id = ?
+                GROUP BY keyword
+                ORDER BY last_search DESC
+                LIMIT 10
+            `, [req.session.sessionId]);
+        } else {
+            historyItems = [];
+        }
+
+        res.json(historyItems);
+    } catch (error) {
+        console.error('Get search history error:', error);
+        res.status(500).json({ error: '获取搜索历史失败' });
+    }
+});
+
+app.post('/api/search-history', async (req, res) => {
+    const { keyword } = req.body;
+    
+    if (!keyword || keyword.trim() === '') {
+        return res.status(400).json({ error: '搜索关键词不能为空' });
+    }
+
+    const trimmedKeyword = keyword.trim();
+
+    try {
+        if (!req.session.sessionId) {
+            req.session.sessionId = 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+        }
+
+        const userId = req.session && req.session.userId ? req.session.userId : null;
+        const sessionId = req.session.sessionId;
+
+        if (userId) {
+            await runQuery(`
+                DELETE FROM search_history 
+                WHERE user_id = ? AND keyword = ?
+            `, [userId, trimmedKeyword]);
+        } else {
+            await runQuery(`
+                DELETE FROM search_history 
+                WHERE session_id = ? AND keyword = ?
+            `, [sessionId, trimmedKeyword]);
+        }
+
+        await runQuery(`
+            INSERT INTO search_history (keyword, user_id, session_id)
+            VALUES (?, ?, ?)
+        `, [trimmedKeyword, userId, sessionId]);
+
+        let historyCount;
+        if (userId) {
+            historyCount = await getQuery(`
+                SELECT COUNT(DISTINCT keyword) as count 
+                FROM search_history 
+                WHERE user_id = ?
+            `, [userId]);
+        } else {
+            historyCount = await getQuery(`
+                SELECT COUNT(DISTINCT keyword) as count 
+                FROM search_history 
+                WHERE session_id = ?
+            `, [sessionId]);
+        }
+
+        if (historyCount.count > 10) {
+            if (userId) {
+                const oldKeywords = await allQuery(`
+                    SELECT keyword 
+                    FROM search_history 
+                    WHERE user_id = ?
+                    GROUP BY keyword
+                    ORDER BY MAX(searched_at) ASC
+                    LIMIT ?
+                `, [userId, historyCount.count - 10]);
+
+                for (const item of oldKeywords) {
+                    await runQuery(`
+                        DELETE FROM search_history 
+                        WHERE user_id = ? AND keyword = ?
+                    `, [userId, item.keyword]);
+                }
+            } else {
+                const oldKeywords = await allQuery(`
+                    SELECT keyword 
+                    FROM search_history 
+                    WHERE session_id = ?
+                    GROUP BY keyword
+                    ORDER BY MAX(searched_at) ASC
+                    LIMIT ?
+                `, [sessionId, historyCount.count - 10]);
+
+                for (const item of oldKeywords) {
+                    await runQuery(`
+                        DELETE FROM search_history 
+                        WHERE session_id = ? AND keyword = ?
+                    `, [sessionId, item.keyword]);
+                }
+            }
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Add search history error:', error);
+        res.status(500).json({ error: '保存搜索历史失败' });
+    }
+});
+
+app.delete('/api/search-history', async (req, res) => {
+    try {
+        if (req.session && req.session.userId) {
+            await runQuery('DELETE FROM search_history WHERE user_id = ?', [req.session.userId]);
+        } else if (req.session && req.session.sessionId) {
+            await runQuery('DELETE FROM search_history WHERE session_id = ?', [req.session.sessionId]);
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Clear search history error:', error);
+        res.status(500).json({ error: '清空搜索历史失败' });
     }
 });
 
