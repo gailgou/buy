@@ -1222,13 +1222,6 @@ async function performSearch() {
     let keyword = searchInput ? searchInput.value.trim() : '';
     
     if (!keyword) {
-        const placeholder = searchInput ? searchInput.placeholder : '';
-        if (placeholder && placeholder !== '搜索商品') {
-            keyword = placeholder;
-        }
-    }
-    
-    if (!keyword) {
         await loadProducts();
         if (dropdown) dropdown.style.display = 'none';
         return;
