@@ -163,7 +163,38 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
 
 app.get('/api/products', async (req, res) => {
     try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+        const sort = req.query.sort || 'created_at';
+        const order = req.query.order || 'DESC';
+        
+        const validSorts = ['created_at', 'price', 'sales'];
+        const validOrders = ['ASC', 'DESC'];
+        
+        const sortBy = validSorts.includes(sort) ? sort : 'created_at';
+        const sortOrder = validOrders.includes(order.toUpperCase()) ? order.toUpperCase() : 'DESC';
+        
+        let query;
+        let params = [];
+        
+        if (req.session && req.session.userId) {
+            query = `
+                SELECT p.*, 
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id) as favorite_count,
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id AND user_id = ?) as is_favorited
+                FROM products p
+                ORDER BY ${sortBy} ${sortOrder}
+            `;
+            params = [req.session.userId];
+        } else {
+            query = `
+                SELECT p.*, 
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id) as favorite_count,
+                    0 as is_favorited
+                FROM products p
+                ORDER BY ${sortBy} ${sortOrder}
+            `;
+        }
+        
+        const products = await allQuery(query, params);
         res.json(products);
     } catch (error) {
         res.status(500).json({ error: '获取商品列表失败' });
@@ -172,8 +203,38 @@ app.get('/api/products', async (req, res) => {
 
 app.get('/api/products/:id', async (req, res) => {
     try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const productId = req.params.id;
+        let product;
+        
+        if (req.session && req.session.userId) {
+            product = await getQuery(`
+                SELECT p.*, 
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id) as favorite_count,
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id AND user_id = ?) as is_favorited
+                FROM products p
+                WHERE p.id = ?
+            `, [req.session.userId, productId]);
+        } else {
+            product = await getQuery(`
+                SELECT p.*, 
+                    (SELECT COUNT(*) FROM favorites WHERE product_id = p.id) as favorite_count,
+                    0 as is_favorited
+                FROM products p
+                WHERE p.id = ?
+            `, [productId]);
+        }
+        
         if (product) {
+            const recentFavorites = await allQuery(`
+                SELECT u.id, u.username, f.created_at
+                FROM favorites f
+                JOIN users u ON f.user_id = u.id
+                WHERE f.product_id = ?
+                ORDER BY f.created_at DESC
+                LIMIT 5
+            `, [productId]);
+            
+            product.recent_favorites = recentFavorites;
             res.json(product);
         } else {
             res.status(404).json({ error: '商品不存在' });
@@ -345,7 +406,7 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
 
         try {
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
-            await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
+            await runQuery('UPDATE products SET stock = stock - ?, sales = sales + ? WHERE id = ?', [order.quantity, order.quantity, order.product_id]);
             await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
 
             await runQuery('COMMIT');
@@ -397,7 +458,7 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
 
         try {
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
-            await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, product_id]);
+            await runQuery('UPDATE products SET stock = stock - ?, sales = sales + ? WHERE id = ?', [quantity, quantity, product_id]);
             const result = await runQuery(`
                 INSERT INTO orders (user_id, product_id, quantity, total_price, status)
                 VALUES (?, ?, ?, ?, 'paid')
@@ -681,7 +742,7 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
                 `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
                 orderIds.push(result.lastID);
 
-                await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
+                await runQuery('UPDATE products SET stock = stock - ?, sales = sales + ? WHERE id = ?', [item.quantity, item.quantity, item.product_id]);
             }
 
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
@@ -706,6 +767,101 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+app.post('/api/favorites/toggle', isAuthenticated, async (req, res) => {
+    const { product_id } = req.body;
+    
+    if (!product_id) {
+        return res.status(400).json({ error: '商品ID不能为空' });
+    }
+
+    try {
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [product_id]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        const existingFavorite = await getQuery(
+            'SELECT * FROM favorites WHERE user_id = ? AND product_id = ?',
+            [req.session.userId, product_id]
+        );
+
+        if (existingFavorite) {
+            await runQuery(
+                'DELETE FROM favorites WHERE user_id = ? AND product_id = ?',
+                [req.session.userId, product_id]
+            );
+            res.json({ success: true, is_favorited: false, message: '已取消收藏' });
+        } else {
+            await runQuery(
+                'INSERT INTO favorites (user_id, product_id) VALUES (?, ?)',
+                [req.session.userId, product_id]
+            );
+            res.json({ success: true, is_favorited: true, message: '已添加收藏' });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '操作失败' });
+    }
+});
+
+app.get('/api/favorites', isAuthenticated, async (req, res) => {
+    try {
+        const favorites = await allQuery(`
+            SELECT f.*, p.name, p.image, p.price, p.stock, p.sales, p.description
+            FROM favorites f
+            JOIN products p ON f.product_id = p.id
+            WHERE f.user_id = ?
+            ORDER BY f.created_at DESC
+        `, [req.session.userId]);
+        
+        res.json(favorites);
+    } catch (error) {
+        res.status(500).json({ error: '获取收藏列表失败' });
+    }
+});
+
+app.post('/api/favorites/remove', isAuthenticated, async (req, res) => {
+    const { product_id } = req.body;
+    
+    if (!product_id) {
+        return res.status(400).json({ error: '商品ID不能为空' });
+    }
+
+    try {
+        const result = await runQuery(
+            'DELETE FROM favorites WHERE user_id = ? AND product_id = ?',
+            [req.session.userId, product_id]
+        );
+        
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '收藏记录不存在' });
+        }
+        
+        res.json({ success: true, message: '已取消收藏' });
+    } catch (error) {
+        res.status(500).json({ error: '取消收藏失败' });
+    }
+});
+
+app.post('/api/favorites/batch-remove', isAuthenticated, async (req, res) => {
+    const { product_ids } = req.body;
+    
+    if (!product_ids || !Array.isArray(product_ids) || product_ids.length === 0) {
+        return res.status(400).json({ error: '请选择要删除的收藏商品' });
+    }
+
+    try {
+        const placeholders = product_ids.map(() => '?').join(',');
+        await runQuery(
+            `DELETE FROM favorites WHERE user_id = ? AND product_id IN (${placeholders})`,
+            [req.session.userId, ...product_ids]
+        );
+        
+        res.json({ success: true, message: '已取消选中的收藏' });
+    } catch (error) {
+        res.status(500).json({ error: '批量取消收藏失败' });
     }
 });
 
