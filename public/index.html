@@ -29,6 +29,7 @@
                     </span>
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
+                    <button class="nav-btn" onclick="showPage('favorites')">我的收藏</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
                     <button class="nav-btn logout-btn" onclick="logout()">退出</button>
                 </div>
@@ -38,11 +39,42 @@
 
     <div class="container">
         <div id="shop-page" class="page">
-            <h2 class="page-title">精选商品</h2>
+            <div class="page-header">
+                <h2 class="page-title">精选商品</h2>
+                <div class="sort-controls">
+                    <label>排序方式：</label>
+                    <select id="sort-select" onchange="sortProducts()">
+                        <option value="created_at-DESC">最新上架</option>
+                        <option value="sales-DESC" selected>销量最高</option>
+                        <option value="price-ASC">价格从低到高</option>
+                        <option value="price-DESC">价格从高到低</option>
+                    </select>
+                </div>
+            </div>
             <div id="guest-notice" class="notice" style="display: none;">
                 <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
             </div>
             <div id="products-grid" class="products-grid"></div>
+        </div>
+
+        <div id="product-detail-page" class="page" style="display: none;">
+            <div class="back-btn" onclick="goBack()">← 返回</div>
+            <div id="product-detail-content" class="product-detail-page"></div>
+        </div>
+
+        <div id="favorites-page" class="page" style="display: none;">
+            <h2 class="page-title">我的收藏</h2>
+            <div class="favorites-actions">
+                <button class="btn btn-secondary" id="favorites-edit-btn" onclick="toggleFavoritesEdit()">编辑</button>
+                <button class="btn btn-danger" id="favorites-delete-btn" style="display: none;" onclick="deleteSelectedFavorites()">删除选中</button>
+                <button class="btn btn-secondary" id="favorites-cancel-btn" style="display: none;" onclick="cancelFavoritesEdit()">取消</button>
+            </div>
+            <div id="favorites-container"></div>
+            <div id="favorites-empty" class="empty-state-favorites" style="display: none;">
+                <div class="empty-icon">❤️</div>
+                <p class="empty-text">暂无收藏商品</p>
+                <p class="empty-hint">去<a href="#" onclick="showPage('shop'); return false;" class="empty-link">逛逛</a>，收藏喜欢的商品吧</p>
+            </div>
         </div>
 
         <div id="orders-page" class="page" style="display: none;">
