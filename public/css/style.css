@@ -1297,3 +1297,354 @@ body {
         font-size: 14px;
     }
 }
+
+.promotions-banner {
+    background: linear-gradient(135deg, #ff6b6b 0%, #ff8e53 100%);
+    border-radius: 12px;
+    padding: 15px 20px;
+    margin-bottom: 25px;
+    color: white;
+}
+
+.promotions-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.promotions-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.promotion-tag {
+    background: rgba(255, 255, 255, 0.2);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.promotion-tag .promotion-name {
+    font-weight: 600;
+}
+
+.promotion-tag .promotion-rule {
+    background: rgba(255, 255, 255, 0.3);
+    padding: 2px 8px;
+    border-radius: 10px;
+}
+
+.promotion-tag .promotion-stackable {
+    background: rgba(0, 0, 0, 0.2);
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 12px;
+}
+
+.promotions-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.promotions-table th,
+.promotions-table td {
+    padding: 15px;
+    text-align: left;
+    border-bottom: 1px solid #eee;
+}
+
+.promotions-table th {
+    background: #f8f9fa;
+    font-weight: 600;
+    color: #495057;
+    font-size: 14px;
+}
+
+.promotions-table td {
+    font-size: 14px;
+    color: #333;
+}
+
+.promotions-table tr:last-child td {
+    border-bottom: none;
+}
+
+.promotions-table .promotion-name {
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.promotions-table .promotion-rule {
+    color: #e74c3c;
+    font-weight: 500;
+}
+
+.promotions-table .promotion-type {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.promotion-type.stackable {
+    background: #d4edda;
+    color: #155724;
+}
+
+.promotion-type.non-stackable {
+    background: #cce5ff;
+    color: #004085;
+}
+
+.promotions-table .promotion-status {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.promotion-status.active {
+    background: #d4edda;
+    color: #155724;
+}
+
+.promotion-status.inactive {
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.promotion-status.expired {
+    background: #e2e3e5;
+    color: #383d41;
+}
+
+.promotions-table .promotion-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.promotion-actions .btn {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.promotions-empty {
+    text-align: center;
+    padding: 60px 20px;
+    color: #999;
+}
+
+.promotions-empty .icon {
+    font-size: 60px;
+    margin-bottom: 20px;
+}
+
+.promotions-empty p {
+    font-size: 16px;
+}
+
+.summary-row.promotion-row {
+    color: #e74c3c;
+}
+
+.promotions-applied {
+    background: #fff5f5;
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 12px;
+    border: 1px solid #ffdddd;
+}
+
+.promotions-applied-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #e74c3c;
+    margin-bottom: 8px;
+}
+
+.promotions-applied-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.promotion-applied-tag {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    background: white;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.promotion-applied-tag .promotion-name {
+    color: #1a1a2e;
+    font-weight: 500;
+}
+
+.promotion-applied-tag .promotion-discount {
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.order-discount-info {
+    background: #fff5f5;
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-top: 5px;
+    font-size: 12px;
+}
+
+.order-discount-info .original-price {
+    text-decoration: line-through;
+    color: #999;
+    margin-right: 8px;
+}
+
+.order-discount-info .discount-amount {
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.admin-promotions-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.promotion-filter-tabs {
+    display: flex;
+    gap: 10px;
+}
+
+.promotion-filter-btn {
+    padding: 8px 16px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 25px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.promotion-filter-btn:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.promotion-filter-btn.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.promotion-selection-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.promotion-option {
+    border: 2px solid #e9ecef;
+    border-radius: 8px;
+    padding: 12px;
+    cursor: pointer;
+    transition: all 0.3s;
+    background: white;
+}
+
+.promotion-option:hover:not(.disabled) {
+    border-color: #667eea;
+    background: #f8f9ff;
+}
+
+.promotion-option.selected {
+    border-color: #667eea;
+    background: #f0f3ff;
+    box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
+}
+
+.promotion-option.disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #f9f9f9;
+}
+
+.promotion-option-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.promotion-option-header input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+}
+
+.promotion-option-name {
+    font-weight: 600;
+    color: #1a1a2e;
+    font-size: 14px;
+}
+
+.promotion-stackable-small {
+    background: #d4edda;
+    color: #155724;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.promotion-non-stackable-small {
+    background: #fff3cd;
+    color: #856404;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.promotion-option-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: 28px;
+}
+
+.promotion-option-rule {
+    font-size: 13px;
+    color: #667eea;
+    font-weight: 500;
+}
+
+.promotion-option-max {
+    font-size: 12px;
+    color: #999;
+}
+
+.promotion-option-discount {
+    font-size: 13px;
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.promotion-option-locked {
+    font-size: 12px;
+    color: #999;
+}
