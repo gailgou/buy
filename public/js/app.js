@@ -331,28 +331,32 @@ function maskUsername(username) {
     return username.substring(0, 2) + '***' + username.substring(username.length - 2);
 }
 
-async function viewProduct(productId) {
+async function viewProduct(productId, fromPage = 'shop') {
     try {
         const response = await fetch(`/api/products/${productId}`);
         const product = await response.json();
         
+        const isRefresh = currentProduct && currentProduct.id === product.id;
         currentProduct = product;
-        pageHistory.push('shop');
+        
+        if (!isRefresh) {
+            pageHistory.push(fromPage);
+        }
         
         const favoriteCount = product.favorite_count || 0;
         const isFavorited = product.is_favorited > 0;
         const recentFavorites = product.recent_favorites || [];
+        const latestFavorite = recentFavorites.length > 0 ? recentFavorites[0] : null;
         
-        const recentFavoritesHtml = recentFavorites.length > 0 ? `
+        const recentFavoritesHtml = latestFavorite ? `
             <div class="recent-favorites">
-                <h4>最近收藏的用户</h4>
+                <h4>最近收藏</h4>
                 <div class="favorites-list">
-                    ${recentFavorites.map(f => `
-                        <span class="favorite-user">
-                            <span class="user-avatar">${f.username.charAt(0).toUpperCase()}</span>
-                            <span class="user-name">${maskUsername(f.username)}</span>
-                        </span>
-                    `).join('')}
+                    <span class="favorite-user">
+                        <span class="user-avatar">${latestFavorite.username.charAt(0).toUpperCase()}</span>
+                        <span class="user-name">${maskUsername(latestFavorite.username)}</span>
+                    </span>
+                    ${recentFavorites.length > 1 ? `<span class="more-favorites">等 ${recentFavorites.length} 人</span>` : ''}
                 </div>
             </div>
         ` : '';
@@ -885,7 +889,7 @@ function renderCart() {
                 <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
-                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id}, 'cart')">${item.name}</h4>
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <div class="cart-item-quantity">
                         <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity - 1}, ${item.stock})">-</button>
@@ -914,7 +918,7 @@ function renderCart() {
                 <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
-                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id}, 'cart')">${item.name}</h4>
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <p class="out-of-stock-text">商品已无货，请删除或等待补货</p>
                 </div>
@@ -1377,7 +1381,7 @@ function renderFavorites(favorites) {
     
     if (favorites.length === 0) {
         container.innerHTML = '';
-        emptyState.style.display = 'flex';
+        emptyState.style.display = 'block';
         return;
     }
     
@@ -1499,6 +1503,5 @@ async function removeFavorite(productId) {
 }
 
 function viewFavoriteProduct(productId) {
-    pageHistory.push('favorites');
-    viewProduct(productId);
+    viewProduct(productId, 'favorites');
 }

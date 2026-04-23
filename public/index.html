@@ -70,10 +70,10 @@
                 <button class="btn btn-secondary" id="favorites-cancel-btn" style="display: none;" onclick="cancelFavoritesEdit()">取消</button>
             </div>
             <div id="favorites-container"></div>
-            <div id="favorites-empty" class="empty-state" style="display: none;">
-                <div class="icon">❤️</div>
-                <p>暂无收藏商品</p>
-                <button class="btn btn-primary" onclick="showPage('shop')">去逛逛</button>
+            <div id="favorites-empty" class="empty-state-favorites" style="display: none;">
+                <div class="empty-icon">❤️</div>
+                <p class="empty-text">暂无收藏商品</p>
+                <p class="empty-hint">去<a href="#" onclick="showPage('shop'); return false;" class="empty-link">逛逛</a>，收藏喜欢的商品吧</p>
             </div>
         </div>
 

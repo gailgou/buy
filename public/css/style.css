@@ -1541,8 +1541,45 @@ body {
     flex-shrink: 0;
 }
 
-#favorites-empty {
+.empty-state-favorites {
     display: none;
+    text-align: center;
+    padding: 80px 20px;
+}
+
+.empty-state-favorites .empty-icon {
+    font-size: 64px;
+    margin-bottom: 16px;
+    opacity: 0.5;
+}
+
+.empty-state-favorites .empty-text {
+    font-size: 18px;
+    font-weight: 600;
+    color: #1a1a2e;
+    margin-bottom: 8px;
+}
+
+.empty-state-favorites .empty-hint {
+    font-size: 14px;
+    color: #999;
+}
+
+.empty-state-favorites .empty-link {
+    color: #667eea;
+    text-decoration: none;
+    cursor: pointer;
+    font-weight: 500;
+}
+
+.empty-state-favorites .empty-link:hover {
+    text-decoration: underline;
+}
+
+.more-favorites {
+    font-size: 13px;
+    color: #999;
+    padding: 4px 8px;
 }
 
 @media (max-width: 768px) {
