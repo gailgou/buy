@@ -327,14 +327,27 @@ function renderActivePromotions(promotions) {
     `).join('');
 }
 
-async function loadAdminPromotions(status = null) {
+async function loadAdminPromotions(status = null, isStackable = null) {
     try {
         let url = '/api/promotions';
+        let params = [];
+        
         if (status === 'active') {
-            url += '?status=1';
+            params.push('status=1');
         } else if (status === 'inactive') {
-            url += '?status=0';
+            params.push('status=0');
         }
+        
+        if (isStackable === 'stackable') {
+            params.push('is_stackable=1');
+        } else if (isStackable === 'non_stackable') {
+            params.push('is_stackable=0');
+        }
+        
+        if (params.length > 0) {
+            url += '?' + params.join('&');
+        }
+        
         const response = await fetch(url);
         const promotions = await response.json();
         renderAdminPromotions(promotions);
@@ -401,16 +414,20 @@ function renderAdminPromotions(promotions) {
     `}).join('');
 }
 
-function filterPromotions(status) {
-    currentPromotionFilter = status;
-    
+function filterPromotions(filterType, filterValue) {
     const container = document.getElementById('admin-promotions-section');
     const buttons = container.querySelectorAll('.filter-btn');
     
     buttons.forEach(btn => btn.classList.remove('active'));
     event.target.classList.add('active');
     
-    loadAdminPromotions(status);
+    if (filterType === 'status') {
+        loadAdminPromotions(filterValue, null);
+    } else if (filterType === 'type') {
+        loadAdminPromotions(null, filterValue);
+    } else {
+        loadAdminPromotions();
+    }
 }
 
 function clearPromotionForm() {
@@ -1676,6 +1693,10 @@ async function mergeCartAfterLogin() {
     }
 }
 
+let selectedPromotionId = null;
+let pendingCartTotalPrice = 0;
+let availablePromotions = [];
+
 async function checkoutCart() {
     if (!currentUser) {
         showToast('请先登录');
@@ -1713,33 +1734,25 @@ async function checkoutCart() {
         });
     });
 
-    let discountAmount = 0;
-    let appliedPromotions = [];
-    let finalPrice = totalPrice;
+    pendingCartTotalPrice = totalPrice;
+    selectedPromotionId = null;
+    availablePromotions = [];
 
     try {
-        const promoResponse = await fetch('/api/promotions/calculate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ total_amount: totalPrice })
-        });
-
+        const promoResponse = await fetch('/api/promotions/active');
         if (promoResponse.ok) {
-            const promoData = await promoResponse.json();
-            discountAmount = promoData.discount || 0;
-            appliedPromotions = promoData.appliedPromotions || [];
-            finalPrice = promoData.finalTotal || totalPrice;
+            availablePromotions = await promoResponse.json();
         }
     } catch (error) {
-        console.error('Calculate promotion error:', error);
+        console.error('Load active promotions error:', error);
     }
 
     pendingCartCheckout = { 
         itemIds, 
-        totalPrice: finalPrice, 
+        totalPrice: totalPrice, 
         originalTotal: totalPrice,
-        discountAmount,
-        appliedPromotions,
+        discountAmount: 0,
+        appliedPromotions: [],
         details 
     };
 
@@ -1756,14 +1769,153 @@ async function checkoutCart() {
     `).join('');
 
     document.getElementById('cart-checkout-original-total').textContent = totalPrice.toFixed(2);
-    document.getElementById('cart-checkout-discount-amount').textContent = discountAmount.toFixed(2);
-    document.getElementById('cart-checkout-total').textContent = finalPrice.toFixed(2);
+    document.getElementById('cart-checkout-discount-amount').textContent = '0.00';
+    document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
 
     const discountRow = document.getElementById('cart-checkout-discount-row');
     const promotionsApplied = document.getElementById('cart-checkout-promotions-applied');
-    const promotionsList = document.getElementById('cart-checkout-promotions-list');
+    const promotionSelectionSection = document.getElementById('promotion-selection-section');
+    const promotionSelectionList = document.getElementById('promotion-selection-list');
 
+    discountRow.style.display = 'none';
+    promotionsApplied.style.display = 'none';
+
+    if (availablePromotions.length > 0) {
+        promotionSelectionSection.style.display = 'block';
+        promotionSelectionList.innerHTML = availablePromotions.map(p => {
+            const canApply = totalPrice >= p.min_amount;
+            const estimatedDiscount = canApply ? calculateEstimatedDiscount(totalPrice, p) : 0;
+            return `
+                <div class="promotion-option ${canApply ? '' : 'disabled'}" 
+                     data-promotion-id="${p.id}" 
+                     onclick="${canApply ? `selectPromotion(${p.id})` : ''}">
+                    <div class="promotion-option-header">
+                        <input type="radio" name="promotion" value="${p.id}" 
+                               ${canApply ? '' : 'disabled'} onchange="selectPromotion(${p.id})">
+                        <span class="promotion-option-name">${p.name}</span>
+                        ${p.is_stackable ? '<span class="promotion-stackable-small">可叠加</span>' : '<span class="promotion-non-stackable-small">不可叠加</span>'}
+                    </div>
+                    <div class="promotion-option-detail">
+                        <span class="promotion-option-rule">满${p.min_amount.toFixed(0)}减${p.discount_amount.toFixed(0)}</span>
+                        ${p.max_discount > 0 ? `<span class="promotion-option-max">最高减${p.max_discount.toFixed(0)}</span>` : ''}
+                        ${canApply ? 
+                            `<span class="promotion-option-discount">可优惠 ¥${estimatedDiscount.toFixed(2)}</span>` : 
+                            `<span class="promotion-option-locked">还需 ¥${(p.min_amount - totalPrice).toFixed(2)}</span>`
+                        }
+                    </div>
+                </div>
+            `;
+        }).join('') + `
+            <div class="promotion-option" data-promotion-id="none" onclick="selectPromotion(null)">
+                <div class="promotion-option-header">
+                    <input type="radio" name="promotion" value="none" checked onchange="selectPromotion(null)">
+                    <span class="promotion-option-name">不使用优惠</span>
+                </div>
+            </div>
+        `;
+    } else {
+        promotionSelectionSection.style.display = 'none';
+    }
+
+    const balanceRow = document.getElementById('cart-balance-row');
+    const payBtn = document.getElementById('cart-pay-btn');
+    const rechargeBtn = document.getElementById('cart-recharge-btn');
+
+    if (currentUser.balance >= totalPrice) {
+        balanceRow.style.display = 'none';
+        payBtn.style.display = 'inline-block';
+        rechargeBtn.style.display = 'none';
+    } else {
+        const diff = totalPrice - currentUser.balance;
+        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
+        balanceRow.style.display = 'flex';
+        payBtn.style.display = 'none';
+        rechargeBtn.style.display = 'inline-block';
+    }
+
+    showModal('cart-checkout');
+}
+
+function calculateEstimatedDiscount(totalPrice, promotion) {
+    if (!promotion || totalPrice < promotion.min_amount) {
+        return 0;
+    }
+    
+    const times = Math.floor(totalPrice / promotion.min_amount);
+    let discount = 0;
+    
+    if (promotion.is_stackable) {
+        discount = times * promotion.discount_amount;
+    } else {
+        discount = promotion.discount_amount;
+    }
+    
+    if (promotion.max_discount > 0 && discount > promotion.max_discount) {
+        discount = promotion.max_discount;
+    }
+    
+    return discount;
+}
+
+async function selectPromotion(promotionId) {
+    selectedPromotionId = promotionId;
+    
+    const options = document.querySelectorAll('.promotion-option');
+    options.forEach(opt => {
+        const isSelected = (promotionId === null && opt.dataset.promotionId === 'none') || 
+                           (opt.dataset.promotionId === String(promotionId));
+        opt.classList.toggle('selected', isSelected);
+    });
+    
+    const radios = document.querySelectorAll('input[name="promotion"]');
+    radios.forEach(radio => {
+        const isSelected = (promotionId === null && radio.value === 'none') || 
+                           (radio.value === String(promotionId));
+        radio.checked = isSelected;
+    });
+    
+    let discountAmount = 0;
+    let appliedPromotions = [];
+    let finalPrice = pendingCartTotalPrice;
+    
+    if (promotionId !== null) {
+        try {
+            const promoResponse = await fetch('/api/promotions/calculate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    total_amount: pendingCartTotalPrice,
+                    promotion_id: promotionId
+                })
+            });
+
+            if (promoResponse.ok) {
+                const promoData = await promoResponse.json();
+                discountAmount = promoData.discount || 0;
+                appliedPromotions = promoData.appliedPromotions || [];
+                finalPrice = promoData.finalTotal || pendingCartTotalPrice;
+            }
+        } catch (error) {
+            console.error('Calculate promotion error:', error);
+        }
+    }
+    
+    pendingCartCheckout = { 
+        ...pendingCartCheckout,
+        totalPrice: finalPrice, 
+        discountAmount,
+        appliedPromotions,
+        selectedPromotionId: promotionId
+    };
+    
+    document.getElementById('cart-checkout-discount-amount').textContent = discountAmount.toFixed(2);
+    document.getElementById('cart-checkout-total').textContent = finalPrice.toFixed(2);
+    
+    const discountRow = document.getElementById('cart-checkout-discount-row');
+    const promotionsApplied = document.getElementById('cart-checkout-promotions-applied');
+    const promotionsList = document.getElementById('cart-checkout-promotions-list');
+    
     if (discountAmount > 0) {
         discountRow.style.display = 'flex';
         promotionsApplied.style.display = 'block';
@@ -1777,11 +1929,11 @@ async function checkoutCart() {
         discountRow.style.display = 'none';
         promotionsApplied.style.display = 'none';
     }
-
+    
     const balanceRow = document.getElementById('cart-balance-row');
     const payBtn = document.getElementById('cart-pay-btn');
     const rechargeBtn = document.getElementById('cart-recharge-btn');
-
+    
     if (currentUser.balance >= finalPrice) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
@@ -1793,8 +1945,6 @@ async function checkoutCart() {
         payBtn.style.display = 'none';
         rechargeBtn.style.display = 'inline-block';
     }
-
-    showModal('cart-checkout');
 }
 
 async function payCartCheckout() {
@@ -1803,11 +1953,19 @@ async function payCartCheckout() {
         return;
     }
 
+    const requestBody = { 
+        item_ids: pendingCartCheckout.itemIds 
+    };
+    
+    if (pendingCartCheckout.selectedPromotionId) {
+        requestBody.promotion_id = pendingCartCheckout.selectedPromotionId;
+    }
+
     try {
         const response = await fetch('/api/cart/checkout-with-promotion', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item_ids: pendingCartCheckout.itemIds })
+            body: JSON.stringify(requestBody)
         });
 
         const data = await response.json();

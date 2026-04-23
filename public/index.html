@@ -133,8 +133,13 @@
                 </div>
                 <div class="order-filter-tabs">
                     <button class="filter-btn active" onclick="filterPromotions('all')">全部活动</button>
-                    <button class="filter-btn" onclick="filterPromotions('active')">进行中</button>
-                    <button class="filter-btn" onclick="filterPromotions('inactive')">已禁用</button>
+                    <button class="filter-btn" onclick="filterPromotions('status', 'active')">进行中</button>
+                    <button class="filter-btn" onclick="filterPromotions('status', 'inactive')">已禁用</button>
+                </div>
+                <div class="order-filter-tabs">
+                    <button class="filter-btn active" onclick="filterPromotions('all')">全部类型</button>
+                    <button class="filter-btn" onclick="filterPromotions('type', 'stackable')">可叠加</button>
+                    <button class="filter-btn" onclick="filterPromotions('type', 'non_stackable')">不可叠加</button>
                 </div>
                 <div id="admin-promotions-container"></div>
             </div>
@@ -251,6 +256,12 @@
             <span class="close-modal" onclick="hideModal('cart-checkout')">&times;</span>
             <h3>确认订单</h3>
             <div id="cart-checkout-items" class="checkout-items"></div>
+            
+            <div id="promotion-selection-section" style="margin-bottom: 15px;">
+                <div class="promotions-applied-title" style="margin-bottom: 10px;">选择满减活动（可选）</div>
+                <div id="promotion-selection-list" class="promotion-selection-list"></div>
+            </div>
+            
             <div class="checkout-summary">
                 <div class="summary-row">
                     <span>商品总价</span>

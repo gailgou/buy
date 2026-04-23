@@ -968,13 +968,69 @@ async function getActivePromotions() {
     `);
 }
 
-function calculatePromotionDiscount(totalAmount, promotions) {
+function calculatePromotionDiscount(totalAmount, promotions, selectedPromotionId = null) {
     if (!promotions || promotions.length === 0) {
         return { 
             discount: 0, 
             appliedPromotions: [],
             originalTotal: totalAmount,
             finalTotal: totalAmount
+        };
+    }
+
+    if (selectedPromotionId) {
+        const selectedPromo = promotions.find(p => p.id === selectedPromotionId);
+        if (!selectedPromo || totalAmount < selectedPromo.min_amount) {
+            return { 
+                discount: 0, 
+                appliedPromotions: [],
+                originalTotal: totalAmount,
+                finalTotal: totalAmount
+            };
+        }
+
+        let discount = 0;
+        let appliedPromotions = [];
+
+        if (selectedPromo.is_stackable === 1) {
+            const times = Math.floor(totalAmount / selectedPromo.min_amount);
+            discount = times * selectedPromo.discount_amount;
+            
+            if (selectedPromo.max_discount > 0 && discount > selectedPromo.max_discount) {
+                discount = selectedPromo.max_discount;
+            }
+
+            appliedPromotions.push({
+                id: selectedPromo.id,
+                name: selectedPromo.name,
+                min_amount: selectedPromo.min_amount,
+                discount_amount: discount,
+                times_applied: times
+            });
+        } else {
+            discount = selectedPromo.discount_amount;
+            if (selectedPromo.max_discount > 0 && discount > selectedPromo.max_discount) {
+                discount = selectedPromo.max_discount;
+            }
+
+            appliedPromotions.push({
+                id: selectedPromo.id,
+                name: selectedPromo.name,
+                min_amount: selectedPromo.min_amount,
+                discount_amount: discount,
+                times_applied: 1
+            });
+        }
+
+        if (discount > totalAmount) {
+            discount = totalAmount;
+        }
+
+        return {
+            discount: discount,
+            appliedPromotions: appliedPromotions,
+            originalTotal: totalAmount,
+            finalTotal: totalAmount - discount
         };
     }
 
@@ -1049,14 +1105,21 @@ function calculatePromotionDiscount(totalAmount, promotions) {
 
 app.get('/api/promotions', isAdmin, async (req, res) => {
     try {
-        const { status } = req.query;
-        let sql = 'SELECT * FROM promotions ORDER BY created_at DESC';
+        const { status, is_stackable } = req.query;
+        let sql = 'SELECT * FROM promotions WHERE 1=1';
         let params = [];
 
         if (status !== undefined) {
-            sql = 'SELECT * FROM promotions WHERE status = ? ORDER BY created_at DESC';
-            params = [parseInt(status)];
+            sql += ' AND status = ?';
+            params.push(parseInt(status));
         }
+
+        if (is_stackable !== undefined) {
+            sql += ' AND is_stackable = ?';
+            params.push(parseInt(is_stackable));
+        }
+
+        sql += ' ORDER BY created_at DESC';
 
         const promotions = await allQuery(sql, params);
         res.json(promotions);
@@ -1190,19 +1253,26 @@ app.delete('/api/promotions/:id', isAdmin, async (req, res) => {
 
 app.post('/api/promotions/calculate', async (req, res) => {
     try {
-        const { total_amount } = req.body;
+        const { total_amount, promotion_id } = req.body;
         
         if (!total_amount || total_amount <= 0) {
             return res.status(400).json({ error: '请提供有效的订单金额' });
         }
 
         const activePromotions = await getActivePromotions();
-        const result = calculatePromotionDiscount(total_amount, activePromotions);
+        
+        let result;
+        if (promotion_id) {
+            result = calculatePromotionDiscount(total_amount, activePromotions, promotion_id);
+        } else {
+            result = calculatePromotionDiscount(total_amount, activePromotions);
+        }
 
         res.json({
             success: true,
             ...result,
-            available_promotions: activePromotions
+            available_promotions: activePromotions,
+            selected_promotion_id: promotion_id
         });
     } catch (error) {
         console.error('Calculate promotion error:', error);
@@ -1211,7 +1281,7 @@ app.post('/api/promotions/calculate', async (req, res) => {
 });
 
 app.post('/api/orders/create-with-promotion', isAuthenticated, async (req, res) => {
-    const { product_id, quantity } = req.body;
+    const { product_id, quantity, promotion_id } = req.body;
     
     if (!product_id || !quantity || quantity <= 0) {
         return res.status(400).json({ error: '商品ID和数量是必填项' });
@@ -1230,7 +1300,7 @@ app.post('/api/orders/create-with-promotion', isAuthenticated, async (req, res) 
         const originalTotal = product.price * quantity;
         
         const activePromotions = await getActivePromotions();
-        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions);
+        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions, promotion_id);
         
         const finalTotal = promoResult.finalTotal;
 
@@ -1274,7 +1344,7 @@ app.post('/api/orders/create-with-promotion', isAuthenticated, async (req, res) 
 });
 
 app.post('/api/cart/checkout-with-promotion', isAuthenticated, async (req, res) => {
-    const { item_ids } = req.body;
+    const { item_ids, promotion_id } = req.body;
 
     if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
         return res.status(400).json({ error: '请选择要结算的商品' });
@@ -1325,7 +1395,7 @@ app.post('/api/cart/checkout-with-promotion', isAuthenticated, async (req, res) 
         }
 
         const activePromotions = await getActivePromotions();
-        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions);
+        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions, promotion_id);
         
         const finalTotal = promoResult.finalTotal;
 
