@@ -356,7 +356,6 @@ async function viewProduct(productId, fromPage = 'shop') {
                         <span class="user-avatar">${latestFavorite.username.charAt(0).toUpperCase()}</span>
                         <span class="user-name">${maskUsername(latestFavorite.username)}</span>
                     </span>
-                    ${recentFavorites.length > 1 ? `<span class="more-favorites">等 ${recentFavorites.length} 人</span>` : ''}
                 </div>
             </div>
         ` : '';
@@ -428,6 +427,7 @@ async function viewProduct(productId, fromPage = 'shop') {
 }
 
 function goBack() {
+    currentProduct = null;
     const previousPage = pageHistory.pop() || 'shop';
     showPage(previousPage);
 }
@@ -1342,6 +1342,10 @@ async function quickAddToCart(productId) {
 function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     document.getElementById(`${page}-page`).style.display = 'block';
+    
+    if (page !== 'product-detail') {
+        currentProduct = null;
+    }
     
     if (page === 'shop') {
         loadProducts();
