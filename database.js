@@ -52,9 +52,16 @@ async function initDatabase() {
       stock INTEGER DEFAULT 0,
       price REAL NOT NULL,
       description TEXT,
+      sales INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  const columns = await allQuery("PRAGMA table_info(products)");
+  const hasSalesColumn = columns.some(col => col.name === 'sales');
+  if (!hasSalesColumn) {
+    await runQuery('ALTER TABLE products ADD COLUMN sales INTEGER DEFAULT 0');
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS orders (
@@ -82,6 +89,18 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id),
       UNIQUE(user_id, product_id),
       UNIQUE(session_id, product_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS favorites (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(user_id, product_id)
     )
   `);
 
