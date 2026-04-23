@@ -6,6 +6,10 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let pageHistory = [];
+let favoritesData = [];
+let selectedFavorites = new Set();
+let isFavoritesEditMode = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -241,12 +245,20 @@ function setRechargeAmount(amount) {
 
 async function loadProducts() {
     try {
-        const response = await fetch('/api/products');
+        const sortSelect = document.getElementById('sort-select');
+        const sortValue = sortSelect ? sortSelect.value : 'sales-DESC';
+        const [sort, order] = sortValue.split('-');
+        
+        const response = await fetch(`/api/products?sort=${sort}&order=${order}`);
         const products = await response.json();
         renderProducts(products, 'products-grid', false);
     } catch (error) {
         console.error('Load products error:', error);
     }
+}
+
+function sortProducts() {
+    loadProducts();
 }
 
 async function loadAdminProducts() {
@@ -272,60 +284,241 @@ function renderProducts(products, containerId, isAdmin) {
         return;
     }
     
-    container.innerHTML = products.map(product => `
+    container.innerHTML = products.map(product => {
+        const salesText = product.sales > 0 ? `已售 ${product.sales} 件` : '';
+        const favoriteCount = product.favorite_count || 0;
+        const isFavorited = product.is_favorited > 0;
+        const favoriteText = favoriteCount > 0 ? `${favoriteCount} 人收藏` : '';
+        
+        return `
         <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
+            <div class="product-badge">
+                ${isFavorited ? '<span class="badge-favorited">❤️ 已收藏</span>' : ''}
+                ${salesText ? `<span class="badge-sales">🔥 ${salesText}</span>` : ''}
+            </div>
             <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
                  alt="${product.name}" class="product-image">
             <div class="product-content">
                 <h4 class="product-name">${product.name}</h4>
                 <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
+                <div class="product-meta">
+                    <span class="product-stock ${product.stock <= 10 ? 'low' : ''}">
+                        库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                    </span>
+                    ${favoriteText ? `<span class="product-favorites">❤️ ${favoriteText}</span>` : ''}
+                </div>
                 ${isAdmin ? `
                     <div class="admin-card-actions">
                         <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
                         <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
                     </div>
                 ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    <div class="product-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    </div>
                 `}
             </div>
         </div>
-    `).join('');
+    `}).join('');
 }
 
-async function viewProduct(productId) {
+function maskUsername(username) {
+    if (!username) return '';
+    if (username.length <= 4) {
+        return username[0] + '***' + username[username.length - 1];
+    }
+    return username.substring(0, 2) + '***' + username.substring(username.length - 2);
+}
+
+async function viewProduct(productId, fromPage = 'shop') {
     try {
         const response = await fetch(`/api/products/${productId}`);
         const product = await response.json();
         
+        const isRefresh = currentProduct && currentProduct.id === product.id;
         currentProduct = product;
         
-        document.getElementById('detail-image').src = product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 300%22><rect fill=%22%23f0f0f0%22 width=%22300%22 height=%22300%22/><text x=%22150%22 y=%22160%22 text-anchor=%22middle%22 fill=%22%23999%22 font-size=%2220%22>暂无图片</text></svg>';
-        document.getElementById('detail-name').textContent = product.name;
-        document.getElementById('detail-price').textContent = product.price.toFixed(2);
-        document.getElementById('detail-stock').textContent = product.stock;
-        document.getElementById('detail-description').textContent = product.description || '暂无描述';
-        document.getElementById('purchase-quantity').value = 1;
-        document.getElementById('purchase-quantity').max = product.stock;
-        
-        updateTotalPrice();
-        
-        const purchaseSection = document.getElementById('purchase-section');
-        const loginHint = document.getElementById('login-hint');
-        
-        if (currentUser) {
-            purchaseSection.style.display = 'block';
-            loginHint.style.display = 'none';
-        } else {
-            purchaseSection.style.display = 'block';
-            loginHint.style.display = 'block';
+        if (!isRefresh) {
+            pageHistory.push(fromPage);
         }
         
-        showModal('product');
+        const favoriteCount = product.favorite_count || 0;
+        const isFavorited = product.is_favorited > 0;
+        const recentFavorites = product.recent_favorites || [];
+        const latestFavorite = recentFavorites.length > 0 ? recentFavorites[0] : null;
+        
+        const recentFavoritesHtml = latestFavorite ? `
+            <div class="recent-favorites">
+                <h4>最近收藏</h4>
+                <div class="favorites-list">
+                    <span class="favorite-user">
+                        <span class="user-avatar">${latestFavorite.username.charAt(0).toUpperCase()}</span>
+                        <span class="user-name">${maskUsername(latestFavorite.username)}</span>
+                    </span>
+                </div>
+            </div>
+        ` : '';
+        
+        const content = `
+            <div class="product-detail-wrapper">
+                <div class="product-image-section">
+                    <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 400 400%22><rect fill=%22%23f0f0f0%22 width=%22400%22 height=%22400%22/><text x=%22200%22 y=%22210%22 text-anchor=%22middle%22 fill=%22%23999%22 font-size=%2224%22>暂无图片</text></svg>'}" 
+                         alt="${product.name}" class="detail-image-large">
+                </div>
+                <div class="product-info-section">
+                    <div class="detail-header">
+                        <h2 class="detail-title">${product.name}</h2>
+                        <button class="favorite-btn ${isFavorited ? 'favorited' : ''}" 
+                                onclick="event.stopPropagation(); toggleFavorite(${product.id})">
+                            ${isFavorited ? '❤️ 已收藏' : '🤍 收藏'}
+                            ${favoriteCount > 0 ? `<span class="favorite-count">(${favoriteCount})</span>` : ''}
+                        </button>
+                    </div>
+                    <p class="detail-price-large">¥${product.price.toFixed(2)}</p>
+                    <div class="detail-meta">
+                        <span class="meta-item">
+                            <span class="meta-label">库存:</span>
+                            <span class="meta-value ${product.stock <= 10 ? 'low' : ''}">${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}</span>
+                        </span>
+                        <span class="meta-item">
+                            <span class="meta-label">销量:</span>
+                            <span class="meta-value">${product.sales || 0} 件</span>
+                        </span>
+                        ${favoriteCount > 0 ? `
+                            <span class="meta-item">
+                                <span class="meta-label">收藏:</span>
+                                <span class="meta-value">${favoriteCount} 人</span>
+                            </span>
+                        ` : ''}
+                    </div>
+                    <div class="detail-description">
+                        <h4>商品描述</h4>
+                        <p>${product.description || '暂无描述'}</p>
+                    </div>
+                    ${recentFavoritesHtml}
+                    <div class="purchase-section-detail">
+                        <div class="quantity-selector-detail">
+                            <label>购买数量:</label>
+                            <div class="qty-controls">
+                                <button type="button" onclick="changeDetailQuantity(-1)">-</button>
+                                <input type="number" id="detail-quantity" value="1" min="1" max="${product.stock}">
+                                <button type="button" onclick="changeDetailQuantity(1)">+</button>
+                            </div>
+                        </div>
+                        <p class="detail-total-price">总价: ¥<span id="detail-total">${product.price.toFixed(2)}</span></p>
+                        <div class="purchase-buttons-detail">
+                            <button class="btn btn-secondary btn-large" onclick="addToCartFromDetail()">加入购物车</button>
+                            <button class="btn btn-primary btn-large" onclick="createOrderFromDetail()">立即购买</button>
+                        </div>
+                        ${!currentUser ? `
+                            <p class="login-hint-detail">💡 请先<a href="#" onclick="showModal('login')">登录</a>后购买</p>
+                        ` : ''}
+                    </div>
+                </div>
+            </div>
+        `;
+        
+        document.getElementById('product-detail-content').innerHTML = content;
+        showPage('product-detail');
     } catch (error) {
         showToast('加载商品详情失败');
+    }
+}
+
+function goBack() {
+    currentProduct = null;
+    const previousPage = pageHistory.pop() || 'shop';
+    showPage(previousPage);
+}
+
+function changeDetailQuantity(delta) {
+    const input = document.getElementById('detail-quantity');
+    if (!input || !currentProduct) return;
+    
+    let value = parseInt(input.value) + delta;
+    const max = currentProduct.stock;
+    value = Math.max(1, Math.min(value, max));
+    input.value = value;
+    updateDetailTotalPrice();
+}
+
+function updateDetailTotalPrice() {
+    const quantity = parseInt(document.getElementById('detail-quantity')?.value || 1);
+    const price = currentProduct ? currentProduct.price : 0;
+    const total = price * quantity;
+    const totalEl = document.getElementById('detail-total');
+    if (totalEl) {
+        totalEl.textContent = total.toFixed(2);
+    }
+}
+
+async function toggleFavorite(productId) {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/favorites/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product_id: productId })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.message);
+            if (currentProduct && currentProduct.id === productId) {
+                currentProduct.is_favorited = data.is_favorited ? 1 : 0;
+                viewProduct(productId);
+            } else {
+                loadProducts();
+            }
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function createOrderFromDetail() {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    const quantity = parseInt(document.getElementById('detail-quantity')?.value || 1);
+    
+    if (currentProduct.stock < quantity) {
+        showToast('库存不足');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/orders/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: currentProduct.id,
+                quantity: quantity
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            pendingOrder = data.order;
+            showCheckoutModal();
+        } else {
+            showToast(data.error || '创建订单失败');
+        }
+    } catch (error) {
+        showToast('创建订单失败，请重试');
     }
 }
 
@@ -695,7 +888,7 @@ function renderCart() {
                 <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
-                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id}, 'cart')">${item.name}</h4>
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <div class="cart-item-quantity">
                         <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity - 1}, ${item.stock})">-</button>
@@ -724,7 +917,7 @@ function renderCart() {
                 <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
-                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id}, 'cart')">${item.name}</h4>
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <p class="out-of-stock-text">商品已无货，请删除或等待补货</p>
                 </div>
@@ -1149,6 +1342,10 @@ function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     document.getElementById(`${page}-page`).style.display = 'block';
     
+    if (page !== 'product-detail') {
+        currentProduct = null;
+    }
+    
     if (page === 'shop') {
         loadProducts();
     } else if (page === 'orders') {
@@ -1157,5 +1354,157 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'favorites') {
+        loadFavorites();
     }
+}
+
+async function loadFavorites() {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/favorites');
+        const favorites = await response.json();
+        
+        favoritesData = favorites;
+        renderFavorites(favorites);
+    } catch (error) {
+        console.error('Load favorites error:', error);
+        showToast('加载收藏列表失败');
+    }
+}
+
+function renderFavorites(favorites) {
+    const container = document.getElementById('favorites-container');
+    const emptyState = document.getElementById('favorites-empty');
+    
+    if (favorites.length === 0) {
+        container.innerHTML = '';
+        emptyState.style.display = 'block';
+        return;
+    }
+    
+    emptyState.style.display = 'none';
+    
+    container.innerHTML = favorites.map(item => {
+        const salesText = item.sales > 0 ? `已售 ${item.sales} 件` : '';
+        return `
+        <div class="favorite-card" data-id="${item.product_id}">
+            <label class="checkbox-label favorite-checkbox" style="display: ${isFavoritesEditMode ? 'flex' : 'none'}">
+                <input type="checkbox" class="favorite-select" data-id="${item.product_id}" 
+                       onchange="toggleFavoriteSelection(${item.product_id})" 
+                       ${selectedFavorites.has(item.product_id) ? 'checked' : ''}>
+            </label>
+            <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${item.name}" class="favorite-image" onclick="viewFavoriteProduct(${item.product_id})">
+            <div class="favorite-info" onclick="viewFavoriteProduct(${item.product_id})">
+                <h4 class="favorite-name">${item.name}</h4>
+                <p class="favorite-price">¥${item.price.toFixed(2)}</p>
+                <div class="favorite-meta">
+                    <span class="favorite-stock ${item.stock <= 10 ? 'low' : ''}">库存: ${item.stock} 件</span>
+                    ${salesText ? `<span class="favorite-sales">${salesText}</span>` : ''}
+                </div>
+            </div>
+            <div class="favorite-actions">
+                <button class="btn btn-secondary" onclick="event.stopPropagation(); viewFavoriteProduct(${item.product_id})">查看</button>
+                <button class="btn btn-danger btn-small" onclick="event.stopPropagation(); removeFavorite(${item.product_id})">取消收藏</button>
+            </div>
+        </div>
+    `}).join('');
+}
+
+function toggleFavoriteSelection(productId) {
+    if (selectedFavorites.has(productId)) {
+        selectedFavorites.delete(productId);
+    } else {
+        selectedFavorites.add(productId);
+    }
+    updateFavoritesActions();
+}
+
+function updateFavoritesActions() {
+    const deleteBtn = document.getElementById('favorites-delete-btn');
+    if (deleteBtn) {
+        deleteBtn.style.display = selectedFavorites.size > 0 ? 'inline-block' : 'none';
+    }
+}
+
+function toggleFavoritesEdit() {
+    isFavoritesEditMode = true;
+    document.getElementById('favorites-edit-btn').style.display = 'none';
+    document.getElementById('favorites-delete-btn').style.display = 'none';
+    document.getElementById('favorites-cancel-btn').style.display = 'inline-block';
+    renderFavorites(favoritesData);
+}
+
+function cancelFavoritesEdit() {
+    isFavoritesEditMode = false;
+    selectedFavorites.clear();
+    document.getElementById('favorites-edit-btn').style.display = 'inline-block';
+    document.getElementById('favorites-delete-btn').style.display = 'none';
+    document.getElementById('favorites-cancel-btn').style.display = 'none';
+    renderFavorites(favoritesData);
+}
+
+async function deleteSelectedFavorites() {
+    if (selectedFavorites.size === 0) {
+        showToast('请先选择要删除的收藏');
+        return;
+    }
+    
+    if (!confirm(`确定要取消选中的 ${selectedFavorites.size} 个收藏吗？`)) return;
+    
+    try {
+        const response = await fetch('/api/favorites/batch-remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product_ids: Array.from(selectedFavorites) })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.message);
+            selectedFavorites.clear();
+            isFavoritesEditMode = false;
+            document.getElementById('favorites-edit-btn').style.display = 'inline-block';
+            document.getElementById('favorites-cancel-btn').style.display = 'none';
+            loadFavorites();
+        } else {
+            showToast(data.error || '取消收藏失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function removeFavorite(productId) {
+    if (!confirm('确定要取消收藏吗？')) return;
+    
+    try {
+        const response = await fetch('/api/favorites/remove', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ product_id: productId })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.message);
+            loadFavorites();
+        } else {
+            showToast(data.error || '取消收藏失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+function viewFavoriteProduct(productId) {
+    viewProduct(productId, 'favorites');
 }
