@@ -64,11 +64,55 @@ async function initDatabase() {
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
       status TEXT DEFAULT 'unpaid',
+      shipping_company TEXT,
+      tracking_number TEXT,
+      shipped_at DATETIME,
+      return_logistics_company TEXT,
+      return_tracking_number TEXT,
+      refund_reason TEXT,
+      refunded_at DATETIME,
+      delivered_at DATETIME,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
   `);
+
+  const cols = await allQuery(`PRAGMA table_info(orders)`);
+  const colNames = cols.map(c => c.name);
+  
+  try {
+    if (!colNames.includes('shipping_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipping_company TEXT`);
+    }
+    if (!colNames.includes('tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN tracking_number TEXT`);
+    }
+    if (!colNames.includes('shipped_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN shipped_at DATETIME`);
+    }
+    if (!colNames.includes('return_logistics_company')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_logistics_company TEXT`);
+    }
+    if (!colNames.includes('return_tracking_number')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN return_tracking_number TEXT`);
+    }
+    if (!colNames.includes('refund_reason')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refund_reason TEXT`);
+    }
+    if (!colNames.includes('refunded_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN refunded_at DATETIME`);
+    }
+    if (!colNames.includes('delivered_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN delivered_at DATETIME`);
+    }
+    if (!colNames.includes('updated_at')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN updated_at DATETIME`);
+    }
+  } catch (err) {
+    console.log('检查表结构时出错:', err);
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (
@@ -84,6 +128,66 @@ async function initDatabase() {
       UNIQUE(session_id, product_id)
     )
   `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS promotions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT,
+      min_amount REAL NOT NULL DEFAULT 0,
+      discount_amount REAL NOT NULL DEFAULT 0,
+      start_time DATETIME NOT NULL,
+      end_time DATETIME NOT NULL,
+      status INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const promotionCols = await allQuery(`PRAGMA table_info(promotions)`);
+  const promotionColNames = promotionCols.map(c => c.name);
+  
+  try {
+    if (!promotionColNames.includes('max_discount')) {
+      await runQuery(`ALTER TABLE promotions ADD COLUMN max_discount REAL DEFAULT 0`);
+    }
+    if (!promotionColNames.includes('is_stackable')) {
+      await runQuery(`ALTER TABLE promotions ADD COLUMN is_stackable INTEGER DEFAULT 1`);
+    }
+  } catch (err) {
+    console.log('检查活动表结构时出错:', err);
+  }
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS order_promotions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      promotion_id INTEGER NOT NULL,
+      promotion_name TEXT NOT NULL,
+      min_amount REAL NOT NULL,
+      discount_amount REAL NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      FOREIGN KEY (promotion_id) REFERENCES promotions(id)
+    )
+  `);
+
+  const orderCols = await allQuery(`PRAGMA table_info(orders)`);
+  const orderColNames = orderCols.map(c => c.name);
+  
+  try {
+    if (!orderColNames.includes('original_total')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN original_total REAL DEFAULT 0`);
+    }
+    if (!orderColNames.includes('discount_amount')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN discount_amount REAL DEFAULT 0`);
+    }
+    if (!orderColNames.includes('promotion_applied')) {
+      await runQuery(`ALTER TABLE orders ADD COLUMN promotion_applied INTEGER DEFAULT 0`);
+    }
+  } catch (err) {
+    console.log('检查订单表满减字段时出错:', err);
+  }
 
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {

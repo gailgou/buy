@@ -1009,6 +1009,214 @@ body {
     border-radius: 3px;
 }
 
+.status-shipped {
+    background: #cce5ff;
+    color: #004085;
+}
+
+.status-delivered {
+    background: #d4edda;
+    color: #155724;
+}
+
+.status-refunding {
+    background: #fff3cd;
+    color: #856404;
+}
+
+.status-refunded {
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.order-filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 25px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.filter-btn {
+    padding: 8px 20px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 25px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.filter-btn:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.filter-btn.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.admin-nav {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 25px;
+    padding-bottom: 15px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.admin-tab {
+    padding: 12px 30px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.admin-tab:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.admin-tab.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.admin-order-card {
+    flex-direction: column;
+    padding: 0;
+    overflow: hidden;
+    align-items: stretch;
+}
+
+.admin-order-card .order-card-header,
+.admin-order-card .order-card-body,
+.admin-order-card .order-card-footer {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.order-card-header {
+    display: flex;
+    justify-content: space-between;
+    padding: 15px 20px;
+    background: #f8f9fa;
+    border-bottom: 1px solid #e9ecef;
+    flex-shrink: 0;
+}
+
+.order-user {
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.order-time {
+    color: #7f8c8d;
+    font-size: 13px;
+}
+
+.order-card-body {
+    display: flex;
+    gap: 20px;
+    padding: 20px;
+    align-items: center;
+    flex: 1;
+}
+
+.order-card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px 20px;
+    border-top: 1px solid #e9ecef;
+    background: #fafafa;
+    flex-shrink: 0;
+}
+
+.logistics-info {
+    color: #667eea !important;
+    font-weight: 500;
+    padding: 5px 10px;
+    background: rgba(102, 126, 234, 0.1);
+    border-radius: 4px;
+    display: inline-block;
+}
+
+.refund-reason {
+    color: #e74c3c !important;
+    font-size: 12px;
+    padding: 5px 10px;
+    background: rgba(231, 76, 60, 0.1);
+    border-radius: 4px;
+    display: inline-block;
+}
+
+.form-group select {
+    padding: 12px 16px;
+    border: 2px solid #e9ecef;
+    border-radius: 10px;
+    font-size: 15px;
+    transition: border-color 0.3s;
+    background: white;
+    cursor: pointer;
+}
+
+.form-group select:focus {
+    outline: none;
+    border-color: #667eea;
+}
+
+.modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 20px;
+}
+
+.order-info-box {
+    background: #f8f9fa;
+    padding: 15px;
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+.order-info-box p {
+    margin-bottom: 5px;
+    color: #555;
+}
+
+.order-info-box p:last-child {
+    margin-bottom: 0;
+}
+
+.reason-text {
+    color: #555;
+    line-height: 1.6;
+    padding: 12px;
+    background: #fff8e6;
+    border-radius: 8px;
+    border-left: 3px solid #ffc107;
+}
+
+.logistics-text {
+    color: #555;
+    line-height: 1.6;
+    padding: 12px;
+    background: #e8f4fd;
+    border-radius: 8px;
+    border-left: 3px solid #007bff;
+}
+
 @media (max-width: 768px) {
     .nav-container {
         flex-direction: column;
@@ -1088,4 +1296,355 @@ body {
         padding: 10px 16px;
         font-size: 14px;
     }
+}
+
+.promotions-banner {
+    background: linear-gradient(135deg, #ff6b6b 0%, #ff8e53 100%);
+    border-radius: 12px;
+    padding: 15px 20px;
+    margin-bottom: 25px;
+    color: white;
+}
+
+.promotions-title {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.promotions-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.promotion-tag {
+    background: rgba(255, 255, 255, 0.2);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.promotion-tag .promotion-name {
+    font-weight: 600;
+}
+
+.promotion-tag .promotion-rule {
+    background: rgba(255, 255, 255, 0.3);
+    padding: 2px 8px;
+    border-radius: 10px;
+}
+
+.promotion-tag .promotion-stackable {
+    background: rgba(0, 0, 0, 0.2);
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 12px;
+}
+
+.promotions-table {
+    width: 100%;
+    border-collapse: collapse;
+    background: white;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.promotions-table th,
+.promotions-table td {
+    padding: 15px;
+    text-align: left;
+    border-bottom: 1px solid #eee;
+}
+
+.promotions-table th {
+    background: #f8f9fa;
+    font-weight: 600;
+    color: #495057;
+    font-size: 14px;
+}
+
+.promotions-table td {
+    font-size: 14px;
+    color: #333;
+}
+
+.promotions-table tr:last-child td {
+    border-bottom: none;
+}
+
+.promotions-table .promotion-name {
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.promotions-table .promotion-rule {
+    color: #e74c3c;
+    font-weight: 500;
+}
+
+.promotions-table .promotion-type {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.promotion-type.stackable {
+    background: #d4edda;
+    color: #155724;
+}
+
+.promotion-type.non-stackable {
+    background: #cce5ff;
+    color: #004085;
+}
+
+.promotions-table .promotion-status {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.promotion-status.active {
+    background: #d4edda;
+    color: #155724;
+}
+
+.promotion-status.inactive {
+    background: #f8d7da;
+    color: #721c24;
+}
+
+.promotion-status.expired {
+    background: #e2e3e5;
+    color: #383d41;
+}
+
+.promotions-table .promotion-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.promotion-actions .btn {
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.promotions-empty {
+    text-align: center;
+    padding: 60px 20px;
+    color: #999;
+}
+
+.promotions-empty .icon {
+    font-size: 60px;
+    margin-bottom: 20px;
+}
+
+.promotions-empty p {
+    font-size: 16px;
+}
+
+.summary-row.promotion-row {
+    color: #e74c3c;
+}
+
+.promotions-applied {
+    background: #fff5f5;
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 12px;
+    border: 1px solid #ffdddd;
+}
+
+.promotions-applied-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #e74c3c;
+    margin-bottom: 8px;
+}
+
+.promotions-applied-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.promotion-applied-tag {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 10px;
+    background: white;
+    border-radius: 6px;
+    font-size: 13px;
+}
+
+.promotion-applied-tag .promotion-name {
+    color: #1a1a2e;
+    font-weight: 500;
+}
+
+.promotion-applied-tag .promotion-discount {
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.order-discount-info {
+    background: #fff5f5;
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-top: 5px;
+    font-size: 12px;
+}
+
+.order-discount-info .original-price {
+    text-decoration: line-through;
+    color: #999;
+    margin-right: 8px;
+}
+
+.order-discount-info .discount-amount {
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.admin-promotions-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+}
+
+.promotion-filter-tabs {
+    display: flex;
+    gap: 10px;
+}
+
+.promotion-filter-btn {
+    padding: 8px 16px;
+    border: 2px solid #e9ecef;
+    background: white;
+    border-radius: 25px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.3s;
+    color: #666;
+}
+
+.promotion-filter-btn:hover {
+    border-color: #667eea;
+    color: #667eea;
+}
+
+.promotion-filter-btn.active {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    border-color: #667eea;
+}
+
+.promotion-selection-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.promotion-option {
+    border: 2px solid #e9ecef;
+    border-radius: 8px;
+    padding: 12px;
+    cursor: pointer;
+    transition: all 0.3s;
+    background: white;
+}
+
+.promotion-option:hover:not(.disabled) {
+    border-color: #667eea;
+    background: #f8f9ff;
+}
+
+.promotion-option.selected {
+    border-color: #667eea;
+    background: #f0f3ff;
+    box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
+}
+
+.promotion-option.disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    background: #f9f9f9;
+}
+
+.promotion-option-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.promotion-option-header input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+}
+
+.promotion-option-name {
+    font-weight: 600;
+    color: #1a1a2e;
+    font-size: 14px;
+}
+
+.promotion-stackable-small {
+    background: #d4edda;
+    color: #155724;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.promotion-non-stackable-small {
+    background: #fff3cd;
+    color: #856404;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.promotion-option-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-left: 28px;
+}
+
+.promotion-option-rule {
+    font-size: 13px;
+    color: #667eea;
+    font-weight: 500;
+}
+
+.promotion-option-max {
+    font-size: 12px;
+    color: #999;
+}
+
+.promotion-option-discount {
+    font-size: 13px;
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.promotion-option-locked {
+    font-size: 12px;
+    color: #999;
 }
