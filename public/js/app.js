@@ -6,11 +6,14 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentPromotionFilter = 'all';
+let currentAdminTab = 'products';
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
     loadProducts();
     loadCart();
+    loadActivePromotions();
     setupEventListeners();
 });
 
@@ -19,6 +22,11 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    
+    const promotionForm = document.getElementById('add-promotion-form');
+    if (promotionForm) {
+        promotionForm.addEventListener('submit', handleAddPromotion);
+    }
     
     const shipForm = document.getElementById('ship-form');
     if (shipForm) {
@@ -50,12 +58,16 @@ function getStatusClass(status) {
 function switchAdminTab(tab) {
     document.querySelectorAll('.admin-tab').forEach(btn => btn.classList.remove('active'));
     event.target.classList.add('active');
+    currentAdminTab = tab;
     
     document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
     document.getElementById('admin-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('admin-promotions-section').style.display = tab === 'promotions' ? 'block' : 'none';
     
     if (tab === 'orders') {
         loadAdminOrders();
+    } else if (tab === 'promotions') {
+        loadAdminPromotions();
     } else {
         loadAdminProducts();
     }
@@ -92,6 +104,15 @@ function renderAdminOrders(orders) {
         const orderActions = getAdminOrderActions(order);
         const logisticsInfo = getLogisticsInfo(order);
         
+        let promotionDisplay = '';
+        if (order.promotion_applied && order.discount_amount > 0) {
+            promotionDisplay = `
+                <p style="color: #e74c3c; font-size: 13px;">
+                    原价: ¥${order.original_total.toFixed(2)} | 优惠: -¥${order.discount_amount.toFixed(2)}
+                </p>
+            `;
+        }
+        
         return `
         <div class="order-card admin-order-card">
             <div class="order-card-header">
@@ -107,6 +128,7 @@ function renderAdminOrders(orders) {
                     <p>数量: ${order.quantity} 件</p>
                     <p>单价: ¥${order.product_price ? order.product_price.toFixed(2) : '0.00'}</p>
                     ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
+                    ${promotionDisplay}
                 </div>
             </div>
             <div class="order-card-footer">
@@ -274,7 +296,278 @@ async function rejectRefund() {
     }
 }
 
-let currentOrderFilter = 'all';
+async function loadActivePromotions() {
+    try {
+        const response = await fetch('/api/promotions/active');
+        if (response.ok) {
+            const promotions = await response.json();
+            renderActivePromotions(promotions);
+        }
+    } catch (error) {
+        console.error('Load active promotions error:', error);
+    }
+}
+
+function renderActivePromotions(promotions) {
+    const banner = document.getElementById('active-promotions-banner');
+    const list = document.getElementById('active-promotions-list');
+    
+    if (!promotions || promotions.length === 0) {
+        banner.style.display = 'none';
+        return;
+    }
+    
+    banner.style.display = 'block';
+    list.innerHTML = promotions.map(p => `
+        <div class="promotion-tag">
+            <span class="promotion-name">${p.name}</span>
+            <span class="promotion-rule">满${p.min_amount.toFixed(0)}减${p.discount_amount.toFixed(0)}</span>
+            ${p.is_stackable ? '<span class="promotion-stackable">可叠加</span>' : ''}
+        </div>
+    `).join('');
+}
+
+async function loadAdminPromotions(status = null) {
+    try {
+        let url = '/api/promotions';
+        if (status === 'active') {
+            url += '?status=1';
+        } else if (status === 'inactive') {
+            url += '?status=0';
+        }
+        const response = await fetch(url);
+        const promotions = await response.json();
+        renderAdminPromotions(promotions);
+    } catch (error) {
+        console.error('Load admin promotions error:', error);
+    }
+}
+
+function renderAdminPromotions(promotions) {
+    const container = document.getElementById('admin-promotions-container');
+    
+    if (!promotions || promotions.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎉</div>
+                <p>暂无满减活动</p>
+                <button class="btn btn-primary" onclick="showModal('add-promotion')">新建活动</button>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = promotions.map(p => {
+        const isActive = p.status === 1;
+        const now = new Date();
+        const startTime = new Date(p.start_time);
+        const endTime = new Date(p.end_time);
+        
+        let statusText = isActive ? '已启用' : '已禁用';
+        let statusClass = isActive ? 'status-paid' : 'status-unpaid';
+        
+        if (isActive) {
+            if (now < startTime) {
+                statusText = '未开始';
+                statusClass = 'status-unpaid';
+            } else if (now > endTime) {
+                statusText = '已过期';
+                statusClass = 'status-refunded';
+            }
+        }
+        
+        return `
+        <div class="order-card admin-order-card">
+            <div class="order-card-header">
+                <span class="order-status ${statusClass}">${statusText}</span>
+                <span class="order-time">有效期: ${new Date(p.start_time).toLocaleString('zh-CN')} 至 ${new Date(p.end_time).toLocaleString('zh-CN')}</span>
+            </div>
+            <div class="order-card-body">
+                <div class="order-info">
+                    <h4>${p.name}</h4>
+                    <p>${p.description || '暂无描述'}</p>
+                    <p>满减规则: 满 ¥${p.min_amount.toFixed(2)} 减 ¥${p.discount_amount.toFixed(2)}</p>
+                    ${p.max_discount > 0 ? `<p>最高减免: ¥${p.max_discount.toFixed(2)}</p>` : ''}
+                    <p>${p.is_stackable ? '支持多次叠加' : '仅享受一次最优优惠'}</p>
+                </div>
+            </div>
+            <div class="order-card-footer">
+                <div class="order-actions">
+                    <button class="btn btn-secondary" onclick="editPromotion(${p.id})">编辑</button>
+                    <button class="btn btn-danger" onclick="deletePromotion(${p.id})">删除</button>
+                </div>
+            </div>
+        </div>
+    `}).join('');
+}
+
+function filterPromotions(status) {
+    currentPromotionFilter = status;
+    
+    const container = document.getElementById('admin-promotions-section');
+    const buttons = container.querySelectorAll('.filter-btn');
+    
+    buttons.forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    loadAdminPromotions(status);
+}
+
+function clearPromotionForm() {
+    document.getElementById('edit-promotion-id').value = '';
+    document.getElementById('promotion-name').value = '';
+    document.getElementById('promotion-description').value = '';
+    document.getElementById('promotion-min-amount').value = '';
+    document.getElementById('promotion-discount-amount').value = '';
+    document.getElementById('promotion-max-discount').value = '0';
+    document.getElementById('promotion-is-stackable').value = '1';
+    document.getElementById('promotion-status').value = '1';
+    document.getElementById('add-promotion-title').textContent = '新建满减活动';
+    
+    const now = new Date();
+    const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    
+    document.getElementById('promotion-start-time').value = formatDateTimeLocal(tomorrow);
+    document.getElementById('promotion-end-time').value = formatDateTimeLocal(nextWeek);
+}
+
+function formatDateTimeLocal(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+async function editPromotion(promotionId) {
+    try {
+        const response = await fetch(`/api/promotions/${promotionId}`);
+        if (response.ok) {
+            const promotion = await response.json();
+            
+            document.getElementById('edit-promotion-id').value = promotion.id;
+            document.getElementById('promotion-name').value = promotion.name;
+            document.getElementById('promotion-description').value = promotion.description || '';
+            document.getElementById('promotion-min-amount').value = promotion.min_amount;
+            document.getElementById('promotion-discount-amount').value = promotion.discount_amount;
+            document.getElementById('promotion-max-discount').value = promotion.max_discount || 0;
+            document.getElementById('promotion-is-stackable').value = promotion.is_stackable;
+            document.getElementById('promotion-status').value = promotion.status;
+            
+            if (promotion.start_time) {
+                const startDate = new Date(promotion.start_time);
+                document.getElementById('promotion-start-time').value = formatDateTimeLocal(startDate);
+            }
+            if (promotion.end_time) {
+                const endDate = new Date(promotion.end_time);
+                document.getElementById('promotion-end-time').value = formatDateTimeLocal(endDate);
+            }
+            
+            document.getElementById('add-promotion-title').textContent = '编辑满减活动';
+            showModal('add-promotion');
+        }
+    } catch (error) {
+        showToast('加载活动信息失败');
+    }
+}
+
+async function handleAddPromotion(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-promotion-id').value;
+    const name = document.getElementById('promotion-name').value.trim();
+    const description = document.getElementById('promotion-description').value.trim();
+    const minAmount = parseFloat(document.getElementById('promotion-min-amount').value);
+    const discountAmount = parseFloat(document.getElementById('promotion-discount-amount').value);
+    const maxDiscount = parseFloat(document.getElementById('promotion-max-discount').value) || 0;
+    const isStackable = parseInt(document.getElementById('promotion-is-stackable').value);
+    const status = parseInt(document.getElementById('promotion-status').value);
+    const startTime = document.getElementById('promotion-start-time').value;
+    const endTime = document.getElementById('promotion-end-time').value;
+    
+    if (!name) {
+        showError('promotion-error', '请输入活动名称');
+        return;
+    }
+    if (!minAmount || minAmount <= 0) {
+        showError('promotion-error', '请输入有效的满减门槛');
+        return;
+    }
+    if (!discountAmount || discountAmount <= 0) {
+        showError('promotion-error', '请输入有效的减免金额');
+        return;
+    }
+    if (discountAmount >= minAmount) {
+        showError('promotion-error', '减免金额必须小于满减门槛');
+        return;
+    }
+    if (!startTime || !endTime) {
+        showError('promotion-error', '请选择活动有效期');
+        return;
+    }
+    if (new Date(startTime) >= new Date(endTime)) {
+        showError('promotion-error', '开始时间必须早于结束时间');
+        return;
+    }
+    
+    try {
+        const url = editId ? `/api/promotions/${editId}` : '/api/promotions';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name,
+                description,
+                min_amount: minAmount,
+                discount_amount: discountAmount,
+                max_discount: maxDiscount,
+                is_stackable: isStackable,
+                status,
+                start_time: startTime,
+                end_time: endTime
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-promotion');
+            clearPromotionForm();
+            loadAdminPromotions();
+            loadActivePromotions();
+            showToast(editId ? '活动更新成功！' : '活动创建成功！');
+        } else {
+            showError('promotion-error', data.error);
+        }
+    } catch (error) {
+        showError('promotion-error', '操作失败，请重试');
+    }
+}
+
+async function deletePromotion(promotionId) {
+    if (!confirm('确定要删除这个满减活动吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/promotions/${promotionId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadAdminPromotions();
+            loadActivePromotions();
+            showToast('活动已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
 let currentAdminOrderFilter = 'all';
 
 function filterOrders(status, isAdmin) {
@@ -339,6 +632,15 @@ function renderOrders(orders) {
             }
         }
         
+        let promotionDisplay = '';
+        if (order.promotion_applied && order.discount_amount > 0) {
+            promotionDisplay = `
+                <p style="color: #e74c3c; font-size: 13px;">
+                    原价: ¥${order.original_total.toFixed(2)} | 优惠: -¥${order.discount_amount.toFixed(2)}
+                </p>
+            `;
+        }
+        
         return `
         <div class="order-card">
             <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
@@ -349,6 +651,7 @@ function renderOrders(orders) {
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
                 ${logisticsInfo ? `<p class="logistics-info">${logisticsInfo}</p>` : ''}
+                ${promotionDisplay}
                 ${reasonDisplay}
             </div>
             <span class="order-status ${getStatusClass(order.status)}">${getStatusText(order.status)}</span>
@@ -758,7 +1061,7 @@ async function createOrder() {
     }
     
     try {
-        const response = await fetch('/api/orders/create', {
+        const response = await fetch('/api/orders/create-with-promotion', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -771,6 +1074,9 @@ async function createOrder() {
         
         if (response.ok) {
             pendingOrder = data.order;
+            pendingOrder.original_total = data.original_total;
+            pendingOrder.discount_amount = data.discount_amount;
+            pendingOrder.applied_promotions = data.applied_promotions;
             hideModal('product');
             showCheckoutModal();
         } else {
@@ -788,19 +1094,50 @@ function showCheckoutModal() {
     document.getElementById('checkout-name').textContent = currentProduct.name;
     document.getElementById('checkout-price').textContent = currentProduct.price.toFixed(2);
     document.getElementById('checkout-quantity').textContent = pendingOrder.quantity;
-    document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
+    
+    const originalTotal = pendingOrder.original_total || pendingOrder.total_price;
+    const discountAmount = pendingOrder.discount_amount || 0;
+    const finalTotal = pendingOrder.total_price;
+    
+    document.getElementById('checkout-original-total').textContent = originalTotal.toFixed(2);
+    document.getElementById('checkout-discount-amount').textContent = discountAmount.toFixed(2);
+    document.getElementById('checkout-total').textContent = finalTotal.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
+    
+    const discountRow = document.getElementById('checkout-discount-row');
+    const promotionsApplied = document.getElementById('checkout-promotions-applied');
+    const promotionsList = document.getElementById('checkout-promotions-list');
+
+    if (discountAmount > 0) {
+        discountRow.style.display = 'flex';
+        promotionsApplied.style.display = 'block';
+        
+        const appliedPromotions = pendingOrder.applied_promotions || [];
+        if (appliedPromotions.length > 0) {
+            promotionsList.innerHTML = appliedPromotions.map(p => `
+                <div class="promotion-applied-tag">
+                    <span class="promotion-name">${p.promotion_name || p.name}</span>
+                    <span class="promotion-discount">-¥${(p.discount_amount || 0).toFixed(2)}</span>
+                </div>
+            `).join('');
+        } else {
+            promotionsList.innerHTML = '<div class="promotion-applied-tag"><span class="promotion-name">满减优惠</span></div>';
+        }
+    } else {
+        discountRow.style.display = 'none';
+        promotionsApplied.style.display = 'none';
+    }
     
     const balanceRow = document.getElementById('balance-row');
     const payBtn = document.getElementById('pay-btn');
     const rechargeBtn = document.getElementById('recharge-btn');
     
-    if (currentUser.balance >= pendingOrder.total_price) {
+    if (currentUser.balance >= finalTotal) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
+        const diff = finalTotal - currentUser.balance;
         document.getElementById('checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -1376,7 +1713,35 @@ async function checkoutCart() {
         });
     });
 
-    pendingCartCheckout = { itemIds, totalPrice, details };
+    let discountAmount = 0;
+    let appliedPromotions = [];
+    let finalPrice = totalPrice;
+
+    try {
+        const promoResponse = await fetch('/api/promotions/calculate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ total_amount: totalPrice })
+        });
+
+        if (promoResponse.ok) {
+            const promoData = await promoResponse.json();
+            discountAmount = promoData.discount || 0;
+            appliedPromotions = promoData.appliedPromotions || [];
+            finalPrice = promoData.finalTotal || totalPrice;
+        }
+    } catch (error) {
+        console.error('Calculate promotion error:', error);
+    }
+
+    pendingCartCheckout = { 
+        itemIds, 
+        totalPrice: finalPrice, 
+        originalTotal: totalPrice,
+        discountAmount,
+        appliedPromotions,
+        details 
+    };
 
     document.getElementById('cart-checkout-items').innerHTML = details.map(item => `
         <div class="checkout-item">
@@ -1390,19 +1755,39 @@ async function checkoutCart() {
         </div>
     `).join('');
 
-    document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
+    document.getElementById('cart-checkout-original-total').textContent = totalPrice.toFixed(2);
+    document.getElementById('cart-checkout-discount-amount').textContent = discountAmount.toFixed(2);
+    document.getElementById('cart-checkout-total').textContent = finalPrice.toFixed(2);
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
+
+    const discountRow = document.getElementById('cart-checkout-discount-row');
+    const promotionsApplied = document.getElementById('cart-checkout-promotions-applied');
+    const promotionsList = document.getElementById('cart-checkout-promotions-list');
+
+    if (discountAmount > 0) {
+        discountRow.style.display = 'flex';
+        promotionsApplied.style.display = 'block';
+        promotionsList.innerHTML = appliedPromotions.map(p => `
+            <div class="promotion-applied-tag">
+                <span class="promotion-name">${p.name}</span>
+                <span class="promotion-discount">-¥${p.discount_amount.toFixed(2)}</span>
+            </div>
+        `).join('');
+    } else {
+        discountRow.style.display = 'none';
+        promotionsApplied.style.display = 'none';
+    }
 
     const balanceRow = document.getElementById('cart-balance-row');
     const payBtn = document.getElementById('cart-pay-btn');
     const rechargeBtn = document.getElementById('cart-recharge-btn');
 
-    if (currentUser.balance >= totalPrice) {
+    if (currentUser.balance >= finalPrice) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = totalPrice - currentUser.balance;
+        const diff = finalPrice - currentUser.balance;
         document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -1419,7 +1804,7 @@ async function payCartCheckout() {
     }
 
     try {
-        const response = await fetch('/api/cart/checkout', {
+        const response = await fetch('/api/cart/checkout-with-promotion', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ item_ids: pendingCartCheckout.itemIds })
@@ -1433,7 +1818,12 @@ async function payCartCheckout() {
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             selectedCartItems.clear();
             await loadCart();
-            showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
+            
+            let message = `付款成功！订单号: ${data.order_ids.join(', ')}`;
+            if (data.discount_amount > 0) {
+                message = `付款成功！优惠 ¥${data.discount_amount.toFixed(2)}，订单号: ${data.order_ids.join(', ')}`;
+            }
+            showToast(message);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);

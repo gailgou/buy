@@ -957,6 +957,488 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     }
 });
 
+async function getActivePromotions() {
+    const now = new Date().toISOString();
+    return await allQuery(`
+        SELECT * FROM promotions 
+        WHERE status = 1 
+        AND start_time <= datetime('now') 
+        AND end_time >= datetime('now')
+        ORDER BY min_amount ASC
+    `);
+}
+
+function calculatePromotionDiscount(totalAmount, promotions) {
+    if (!promotions || promotions.length === 0) {
+        return { 
+            discount: 0, 
+            appliedPromotions: [],
+            originalTotal: totalAmount,
+            finalTotal: totalAmount
+        };
+    }
+
+    let remainingAmount = totalAmount;
+    let totalDiscount = 0;
+    let appliedPromotions = [];
+
+    const stackablePromotions = promotions.filter(p => p.is_stackable === 1);
+    const nonStackablePromotions = promotions.filter(p => p.is_stackable === 0);
+
+    for (const promo of stackablePromotions) {
+        if (remainingAmount >= promo.min_amount) {
+            const times = Math.floor(remainingAmount / promo.min_amount);
+            let discount = times * promo.discount_amount;
+            
+            if (promo.max_discount > 0 && discount > promo.max_discount) {
+                discount = promo.max_discount;
+            }
+
+            totalDiscount += discount;
+            remainingAmount -= discount;
+
+            appliedPromotions.push({
+                id: promo.id,
+                name: promo.name,
+                min_amount: promo.min_amount,
+                discount_amount: discount,
+                times_applied: times
+            });
+        }
+    }
+
+    let maxNonStackableDiscount = 0;
+    let bestNonStackablePromo = null;
+
+    for (const promo of nonStackablePromotions) {
+        if (remainingAmount >= promo.min_amount) {
+            let discount = promo.discount_amount;
+            if (promo.max_discount > 0 && discount > promo.max_discount) {
+                discount = promo.max_discount;
+            }
+
+            if (discount > maxNonStackableDiscount) {
+                maxNonStackableDiscount = discount;
+                bestNonStackablePromo = promo;
+            }
+        }
+    }
+
+    if (bestNonStackablePromo && maxNonStackableDiscount > 0) {
+        totalDiscount += maxNonStackableDiscount;
+        appliedPromotions.push({
+            id: bestNonStackablePromo.id,
+            name: bestNonStackablePromo.name,
+            min_amount: bestNonStackablePromo.min_amount,
+            discount_amount: maxNonStackableDiscount,
+            times_applied: 1
+        });
+    }
+
+    if (totalDiscount > totalAmount) {
+        totalDiscount = totalAmount;
+    }
+
+    return {
+        discount: totalDiscount,
+        appliedPromotions: appliedPromotions,
+        originalTotal: totalAmount,
+        finalTotal: totalAmount - totalDiscount
+    };
+}
+
+app.get('/api/promotions', isAdmin, async (req, res) => {
+    try {
+        const { status } = req.query;
+        let sql = 'SELECT * FROM promotions ORDER BY created_at DESC';
+        let params = [];
+
+        if (status !== undefined) {
+            sql = 'SELECT * FROM promotions WHERE status = ? ORDER BY created_at DESC';
+            params = [parseInt(status)];
+        }
+
+        const promotions = await allQuery(sql, params);
+        res.json(promotions);
+    } catch (error) {
+        console.error('Get promotions error:', error);
+        res.status(500).json({ error: '获取活动列表失败' });
+    }
+});
+
+app.get('/api/promotions/active', async (req, res) => {
+    try {
+        const promotions = await getActivePromotions();
+        res.json(promotions);
+    } catch (error) {
+        console.error('Get active promotions error:', error);
+        res.status(500).json({ error: '获取活动列表失败' });
+    }
+});
+
+app.get('/api/promotions/:id', isAdmin, async (req, res) => {
+    try {
+        const promotion = await getQuery('SELECT * FROM promotions WHERE id = ?', [req.params.id]);
+        if (promotion) {
+            res.json(promotion);
+        } else {
+            res.status(404).json({ error: '活动不存在' });
+        }
+    } catch (error) {
+        console.error('Get promotion error:', error);
+        res.status(500).json({ error: '获取活动详情失败' });
+    }
+});
+
+app.post('/api/promotions', isAdmin, async (req, res) => {
+    const { name, description, min_amount, discount_amount, max_discount, start_time, end_time, is_stackable } = req.body;
+
+    if (!name || !min_amount || min_amount <= 0 || !discount_amount || discount_amount <= 0 || !start_time || !end_time) {
+        return res.status(400).json({ error: '活动名称、满减门槛、减免金额、开始时间和结束时间是必填项' });
+    }
+
+    if (discount_amount >= min_amount) {
+        return res.status(400).json({ error: '减免金额必须小于满减门槛' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO promotions (name, description, min_amount, discount_amount, max_discount, start_time, end_time, is_stackable, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+        `, [
+            name,
+            description || '',
+            parseFloat(min_amount),
+            parseFloat(discount_amount),
+            parseFloat(max_discount) || 0,
+            start_time,
+            end_time,
+            is_stackable !== undefined ? parseInt(is_stackable) : 1
+        ]);
+
+        res.json({ success: true, promotion_id: result.lastID });
+    } catch (error) {
+        console.error('Create promotion error:', error);
+        res.status(500).json({ error: '创建活动失败' });
+    }
+});
+
+app.put('/api/promotions/:id', isAdmin, async (req, res) => {
+    const promotionId = req.params.id;
+    const { name, description, min_amount, discount_amount, max_discount, start_time, end_time, is_stackable, status } = req.body;
+
+    try {
+        const existingPromo = await getQuery('SELECT * FROM promotions WHERE id = ?', [promotionId]);
+        if (!existingPromo) {
+            return res.status(404).json({ error: '活动不存在' });
+        }
+
+        const newMinAmount = min_amount !== undefined ? parseFloat(min_amount) : existingPromo.min_amount;
+        const newDiscountAmount = discount_amount !== undefined ? parseFloat(discount_amount) : existingPromo.discount_amount;
+
+        if (newDiscountAmount >= newMinAmount) {
+            return res.status(400).json({ error: '减免金额必须小于满减门槛' });
+        }
+
+        await runQuery(`
+            UPDATE promotions 
+            SET name = ?, 
+                description = ?, 
+                min_amount = ?, 
+                discount_amount = ?, 
+                max_discount = ?, 
+                start_time = ?, 
+                end_time = ?, 
+                is_stackable = ?, 
+                status = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+        `, [
+            name || existingPromo.name,
+            description !== undefined ? description : existingPromo.description,
+            newMinAmount,
+            newDiscountAmount,
+            max_discount !== undefined ? parseFloat(max_discount) : existingPromo.max_discount,
+            start_time || existingPromo.start_time,
+            end_time || existingPromo.end_time,
+            is_stackable !== undefined ? parseInt(is_stackable) : existingPromo.is_stackable,
+            status !== undefined ? parseInt(status) : existingPromo.status,
+            promotionId
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update promotion error:', error);
+        res.status(500).json({ error: '更新活动失败' });
+    }
+});
+
+app.delete('/api/promotions/:id', isAdmin, async (req, res) => {
+    const promotionId = req.params.id;
+
+    try {
+        const result = await runQuery('DELETE FROM promotions WHERE id = ?', [promotionId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '活动不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete promotion error:', error);
+        res.status(500).json({ error: '删除活动失败' });
+    }
+});
+
+app.post('/api/promotions/calculate', async (req, res) => {
+    try {
+        const { total_amount } = req.body;
+        
+        if (!total_amount || total_amount <= 0) {
+            return res.status(400).json({ error: '请提供有效的订单金额' });
+        }
+
+        const activePromotions = await getActivePromotions();
+        const result = calculatePromotionDiscount(total_amount, activePromotions);
+
+        res.json({
+            success: true,
+            ...result,
+            available_promotions: activePromotions
+        });
+    } catch (error) {
+        console.error('Calculate promotion error:', error);
+        res.status(500).json({ error: '计算优惠失败' });
+    }
+});
+
+app.post('/api/orders/create-with-promotion', isAuthenticated, async (req, res) => {
+    const { product_id, quantity } = req.body;
+    
+    if (!product_id || !quantity || quantity <= 0) {
+        return res.status(400).json({ error: '商品ID和数量是必填项' });
+    }
+
+    try {
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [product_id]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        if (product.stock < quantity) {
+            return res.status(400).json({ error: '库存不足' });
+        }
+
+        const originalTotal = product.price * quantity;
+        
+        const activePromotions = await getActivePromotions();
+        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions);
+        
+        const finalTotal = promoResult.finalTotal;
+
+        const result = await runQuery(`
+            INSERT INTO orders (user_id, product_id, quantity, original_total, total_price, discount_amount, promotion_applied, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'unpaid')
+        `, [
+            req.session.userId, 
+            product_id, 
+            quantity, 
+            originalTotal, 
+            finalTotal, 
+            promoResult.discount,
+            promoResult.appliedPromotions.length > 0 ? 1 : 0
+        ]);
+
+        const orderId = result.lastID;
+
+        for (const promo of promoResult.appliedPromotions) {
+            await runQuery(`
+                INSERT INTO order_promotions (order_id, promotion_id, promotion_name, min_amount, discount_amount)
+                VALUES (?, ?, ?, ?, ?)
+            `, [orderId, promo.id, promo.name, promo.min_amount, promo.discount_amount]);
+        }
+
+        const order = await getQuery('SELECT * FROM orders WHERE id = ?', [orderId]);
+        const appliedPromos = await allQuery('SELECT * FROM order_promotions WHERE order_id = ?', [orderId]);
+
+        res.json({ 
+            success: true, 
+            order: order,
+            applied_promotions: appliedPromos,
+            original_total: originalTotal,
+            discount_amount: promoResult.discount,
+            final_total: finalTotal
+        });
+    } catch (error) {
+        console.error('Create order with promotion error:', error);
+        res.status(500).json({ error: '创建订单失败' });
+    }
+});
+
+app.post('/api/cart/checkout-with-promotion', isAuthenticated, async (req, res) => {
+    const { item_ids } = req.body;
+
+    if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
+        return res.status(400).json({ error: '请选择要结算的商品' });
+    }
+
+    try {
+        const cartItems = await allQuery(`
+            SELECT c.*, p.name, p.image, p.price, p.stock
+            FROM cart c
+            JOIN products p ON c.product_id = p.id
+            WHERE c.id IN (${item_ids.map(() => '?').join(',')}) AND c.user_id = ?
+        `, [...item_ids, req.session.userId]);
+
+        if (cartItems.length === 0) {
+            return res.status(404).json({ error: '购物车项不存在' });
+        }
+
+        const outOfStockItems = cartItems.filter(item => item.stock <= 0);
+        if (outOfStockItems.length > 0) {
+            return res.status(400).json({ 
+                error: '部分商品已无库存', 
+                items: outOfStockItems.map(i => i.name) 
+            });
+        }
+
+        const insufficientStock = cartItems.filter(item => item.quantity > item.stock);
+        if (insufficientStock.length > 0) {
+            return res.status(400).json({ 
+                error: '部分商品库存不足', 
+                items: insufficientStock.map(i => `${i.name} (当前库存: ${i.stock})`) 
+            });
+        }
+
+        let originalTotal = 0;
+        const orderDetails = [];
+
+        for (const item of cartItems) {
+            const itemTotal = item.price * item.quantity;
+            originalTotal += itemTotal;
+            orderDetails.push({
+                product_id: item.product_id,
+                product_name: item.name,
+                product_image: item.image,
+                product_price: item.price,
+                quantity: item.quantity,
+                total_price: itemTotal
+            });
+        }
+
+        const activePromotions = await getActivePromotions();
+        const promoResult = calculatePromotionDiscount(originalTotal, activePromotions);
+        
+        const finalTotal = promoResult.finalTotal;
+
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
+        if (user.balance < finalTotal) {
+            return res.status(400).json({ 
+                error: '余额不足',
+                required: finalTotal,
+                current: user.balance,
+                original_total: originalTotal,
+                discount_amount: promoResult.discount
+            });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            const orderIds = [];
+            const totalOrderCount = cartItems.length;
+            
+            for (const item of cartItems) {
+                const itemOriginalTotal = item.price * item.quantity;
+                const itemDiscountRatio = itemOriginalTotal / originalTotal;
+                const itemDiscount = promoResult.discount * itemDiscountRatio;
+                const itemFinalTotal = itemOriginalTotal - itemDiscount;
+
+                const result = await runQuery(`
+                    INSERT INTO orders (user_id, product_id, quantity, original_total, total_price, discount_amount, promotion_applied, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'paid')
+                `, [
+                    req.session.userId, 
+                    item.product_id, 
+                    item.quantity, 
+                    itemOriginalTotal, 
+                    itemFinalTotal, 
+                    itemDiscount,
+                    promoResult.appliedPromotions.length > 0 ? 1 : 0
+                ]);
+
+                const orderId = result.lastID;
+                orderIds.push(orderId);
+
+                for (const promo of promoResult.appliedPromotions) {
+                    const promoDiscountRatio = promo.discount_amount / promoResult.discount;
+                    const promoItemDiscount = itemDiscount * promoDiscountRatio;
+                    
+                    await runQuery(`
+                        INSERT INTO order_promotions (order_id, promotion_id, promotion_name, min_amount, discount_amount)
+                        VALUES (?, ?, ?, ?, ?)
+                    `, [orderId, promo.id, promo.name, promo.min_amount, promoItemDiscount]);
+                }
+
+                await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
+            }
+
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [finalTotal, req.session.userId]);
+
+            const placeholders = item_ids.map(() => '?').join(',');
+            await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
+
+            await runQuery('COMMIT');
+
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            res.json({ 
+                success: true, 
+                order_ids: orderIds,
+                original_total: originalTotal,
+                discount_amount: promoResult.discount,
+                total_price: finalTotal,
+                new_balance: updatedUser.balance,
+                applied_promotions: promoResult.appliedPromotions,
+                details: orderDetails
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Cart checkout with promotion error:', error);
+        res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+app.get('/api/orders/:id/promotions', isAuthenticated, async (req, res) => {
+    try {
+        const orderId = req.params.id;
+        
+        const order = await getQuery('SELECT * FROM orders WHERE id = ?', [orderId]);
+        
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (!req.session.isAdmin && order.user_id !== req.session.userId) {
+            return res.status(403).json({ error: '无权查看此订单' });
+        }
+
+        const promotions = await allQuery('SELECT * FROM order_promotions WHERE order_id = ?', [orderId]);
+
+        res.json({
+            order_id: orderId,
+            original_total: order.original_total,
+            discount_amount: order.discount_amount,
+            final_total: order.total_price,
+            promotion_applied: order.promotion_applied,
+            promotions: promotions
+        });
+    } catch (error) {
+        console.error('Get order promotions error:', error);
+        res.status(500).json({ error: '获取订单优惠信息失败' });
+    }
+});
+
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
