@@ -42,6 +42,10 @@
             <div id="guest-notice" class="notice" style="display: none;">
                 <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
             </div>
+            <div id="active-promotions-banner" class="promotions-banner" style="display: none;">
+                <div class="promotions-title">🎉 限时满减活动</div>
+                <div id="active-promotions-list" class="promotions-list"></div>
+            </div>
             <div id="products-grid" class="products-grid"></div>
         </div>
 
@@ -97,6 +101,7 @@
             <div class="admin-nav">
                 <button class="admin-tab active" onclick="switchAdminTab('products')">商品管理</button>
                 <button class="admin-tab" onclick="switchAdminTab('orders')">订单管理</button>
+                <button class="admin-tab" onclick="switchAdminTab('promotions')">满减活动</button>
             </div>
             
             <div id="admin-products-section">
@@ -119,6 +124,19 @@
                     <button class="filter-btn" onclick="filterOrders('refunded', true)">已退款</button>
                 </div>
                 <div id="admin-orders-container"></div>
+            </div>
+            
+            <div id="admin-promotions-section" style="display: none;">
+                <h2 class="page-title">满减活动管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-promotion')">新建活动</button>
+                </div>
+                <div class="order-filter-tabs">
+                    <button class="filter-btn active" onclick="filterPromotions('all')">全部活动</button>
+                    <button class="filter-btn" onclick="filterPromotions('active')">进行中</button>
+                    <button class="filter-btn" onclick="filterPromotions('inactive')">已禁用</button>
+                </div>
+                <div id="admin-promotions-container"></div>
             </div>
         </div>
     </div>
@@ -234,8 +252,16 @@
             <h3>确认订单</h3>
             <div id="cart-checkout-items" class="checkout-items"></div>
             <div class="checkout-summary">
-                <div class="summary-row total-row">
+                <div class="summary-row">
                     <span>商品总价</span>
+                    <span>¥<span id="cart-checkout-original-total">0.00</span></span>
+                </div>
+                <div class="summary-row promotion-row" id="cart-checkout-discount-row" style="display: none;">
+                    <span>满减优惠</span>
+                    <span style="color: #e74c3c;">-¥<span id="cart-checkout-discount-amount">0.00</span></span>
+                </div>
+                <div class="summary-row total-row">
+                    <span>实付金额</span>
                     <span>¥<span id="cart-checkout-total">0.00</span></span>
                 </div>
                 <div class="summary-row">
@@ -246,6 +272,10 @@
                     <span>差额</span>
                     <span style="color: #e74c3c;">需充值 ¥<span id="cart-checkout-diff">0.00</span></span>
                 </div>
+            </div>
+            <div id="cart-checkout-promotions-applied" class="promotions-applied" style="display: none;">
+                <div class="promotions-applied-title">已应用优惠</div>
+                <div id="cart-checkout-promotions-list"></div>
             </div>
             <div class="checkout-actions">
                 <button class="btn btn-secondary" onclick="hideModal('cart-checkout')">取消</button>
@@ -271,6 +301,14 @@
                 <div class="checkout-summary">
                     <div class="summary-row">
                         <span>商品总价</span>
+                        <span>¥<span id="checkout-original-total">0.00</span></span>
+                    </div>
+                    <div class="summary-row promotion-row" id="checkout-discount-row" style="display: none;">
+                        <span>满减优惠</span>
+                        <span style="color: #e74c3c;">-¥<span id="checkout-discount-amount">0.00</span></span>
+                    </div>
+                    <div class="summary-row total-row">
+                        <span>实付金额</span>
                         <span>¥<span id="checkout-total">0.00</span></span>
                     </div>
                     <div class="summary-row">
@@ -281,6 +319,10 @@
                         <span>差额</span>
                         <span style="color: #e74c3c;">需充值 ¥<span id="checkout-diff">0.00</span></span>
                     </div>
+                </div>
+                <div id="checkout-promotions-applied" class="promotions-applied" style="display: none;">
+                    <div class="promotions-applied-title">已应用优惠</div>
+                    <div id="checkout-promotions-list"></div>
                 </div>
             </div>
             <div id="checkout-error" class="error-msg" style="display: none;"></div>
@@ -435,6 +477,68 @@
                     <button class="btn btn-primary" onclick="approveRefund()">同意退款</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <div id="add-promotion-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-promotion')">&times;</span>
+            <h3 id="add-promotion-title">新建满减活动</h3>
+            <form id="add-promotion-form" class="form">
+                <input type="hidden" id="edit-promotion-id">
+                <div class="form-group">
+                    <label>活动名称 *</label>
+                    <input type="text" id="promotion-name" required placeholder="例如：限时满100减10">
+                </div>
+                <div class="form-group">
+                    <label>活动描述</label>
+                    <textarea id="promotion-description" rows="2" placeholder="活动描述（可选）"></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>满减门槛 (¥) *</label>
+                        <input type="number" id="promotion-min-amount" min="0.01" step="0.01" required placeholder="例如：100">
+                    </div>
+                    <div class="form-group">
+                        <label>减免金额 (¥) *</label>
+                        <input type="number" id="promotion-discount-amount" min="0.01" step="0.01" required placeholder="例如：10">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>最高减免 (¥)</label>
+                        <input type="number" id="promotion-max-discount" min="0" step="0.01" placeholder="0表示不限制">
+                        <p style="font-size: 12px; color: #666; margin-top: 4px;">设置为0表示不限制最高减免金额</p>
+                    </div>
+                    <div class="form-group">
+                        <label>是否可叠加</label>
+                        <select id="promotion-is-stackable">
+                            <option value="1">是（可多次叠加）</option>
+                            <option value="0">否（仅享受一次最优）</option>
+                        </select>
+                        <p style="font-size: 12px; color: #666; margin-top: 4px;">可叠加：满200减20，满400减40，以此类推</p>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>开始时间 *</label>
+                        <input type="datetime-local" id="promotion-start-time" required>
+                    </div>
+                    <div class="form-group">
+                        <label>结束时间 *</label>
+                        <input type="datetime-local" id="promotion-end-time" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>活动状态</label>
+                    <select id="promotion-status">
+                        <option value="1">启用</option>
+                        <option value="0">禁用</option>
+                    </select>
+                </div>
+                <div id="promotion-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存活动</button>
+            </form>
         </div>
     </div>
 
