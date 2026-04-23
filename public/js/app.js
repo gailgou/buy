@@ -513,7 +513,6 @@ async function createOrderFromDetail() {
         
         if (response.ok) {
             pendingOrder = data.order;
-            pageHistory.push('product-detail');
             showCheckoutModal();
         } else {
             showToast(data.error || '创建订单失败');
