@@ -350,6 +350,8 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
 
             await runQuery('COMMIT');
 
+            await updateTaskProgress(req.session.userId, 'order_products', order.quantity);
+
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
                 success: true, 
@@ -404,6 +406,8 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             `, [req.session.userId, product_id, quantity, totalPrice]);
 
             await runQuery('COMMIT');
+
+            await updateTaskProgress(req.session.userId, 'order_products', quantity);
 
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
@@ -691,6 +695,12 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
             await runQuery('COMMIT');
 
+            let totalQuantity = 0;
+            for (const item of cartItems) {
+                totalQuantity += item.quantity;
+            }
+            await updateTaskProgress(req.session.userId, 'order_products', totalQuantity);
+
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
                 success: true, 
@@ -706,6 +716,561 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+function getTodayRange() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+    return { start: start.toISOString(), end: end.toISOString() };
+}
+
+function isToday(dateStr) {
+    if (!dateStr) return false;
+    const taskDate = new Date(dateStr);
+    const now = new Date();
+    return taskDate.getFullYear() === now.getFullYear() &&
+           taskDate.getMonth() === now.getMonth() &&
+           taskDate.getDate() === now.getDate();
+}
+
+async function recordUserActivity(userId, activityType, productId = null, duration = 0) {
+    await runQuery(`
+        INSERT INTO user_activity (user_id, activity_type, product_id, duration_seconds, created_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `, [userId, activityType, productId, duration]);
+}
+
+async function updateTaskProgress(userId, taskType, increment = 1) {
+    const tasks = await allQuery(`
+        SELECT t.*, ut.id as user_task_id, ut.progress, ut.status, ut.last_complete_time, ut.next_available_time
+        FROM tasks t
+        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = ?
+        WHERE t.task_type = ? AND t.is_active = 1
+    `, [userId, taskType]);
+
+    const now = new Date();
+    for (const task of tasks) {
+        let shouldUpdate = true;
+
+        if (task.task_category === 'daily') {
+            if (task.refresh_interval && task.refresh_interval > 0) {
+                if (task.next_available_time && new Date(task.next_available_time) > now) {
+                    shouldUpdate = false;
+                }
+            } else {
+                if (isToday(task.last_complete_time)) {
+                    shouldUpdate = false;
+                }
+            }
+        } else if (task.task_category === 'period') {
+            if (task.valid_from && new Date(task.valid_from) > now) {
+                shouldUpdate = false;
+            }
+            if (task.valid_to && new Date(task.valid_to) < now) {
+                shouldUpdate = false;
+            }
+            if (task.status === 'completed' || task.status === 'claimed') {
+                shouldUpdate = false;
+            }
+        } else if (task.task_category === 'exclusive') {
+            if (task.target_user_ids) {
+                const targetUsers = task.target_user_ids.split(',').map(id => parseInt(id.trim()));
+                if (!targetUsers.includes(userId)) {
+                    shouldUpdate = false;
+                }
+            }
+            if (task.status === 'completed' || task.status === 'claimed') {
+                shouldUpdate = false;
+            }
+        }
+
+        if (!shouldUpdate) continue;
+
+        const currentProgress = task.progress || 0;
+        const newProgress = currentProgress + increment;
+        const isCompleted = newProgress >= task.target_count;
+
+        if (task.user_task_id) {
+            await runQuery(`
+                UPDATE user_tasks 
+                SET progress = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            `, [newProgress, isCompleted ? 'completed' : 'in_progress', task.user_task_id]);
+        } else {
+            await runQuery(`
+                INSERT INTO user_tasks (user_id, task_id, progress, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            `, [userId, task.id, newProgress, isCompleted ? 'completed' : 'in_progress']);
+        }
+    }
+}
+
+async function checkBrowseDurationTask(userId) {
+    const tasks = await allQuery(`
+        SELECT t.*, ut.id as user_task_id, ut.progress, ut.status, ut.last_complete_time, ut.next_available_time
+        FROM tasks t
+        LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = ?
+        WHERE t.task_type = 'browse_duration' AND t.is_active = 1
+    `, [userId]);
+
+    const now = new Date();
+    const today = getTodayRange();
+
+    for (const task of tasks) {
+        let shouldUpdate = true;
+
+        if (task.task_category === 'daily') {
+            if (task.refresh_interval && task.refresh_interval > 0) {
+                if (task.next_available_time && new Date(task.next_available_time) > now) {
+                    shouldUpdate = false;
+                }
+            } else {
+                if (isToday(task.last_complete_time)) {
+                    shouldUpdate = false;
+                }
+            }
+        } else if (task.task_category === 'period') {
+            if (task.valid_from && new Date(task.valid_from) > now) {
+                shouldUpdate = false;
+            }
+            if (task.valid_to && new Date(task.valid_to) < now) {
+                shouldUpdate = false;
+            }
+            if (task.status === 'completed' || task.status === 'claimed') {
+                shouldUpdate = false;
+            }
+        } else if (task.task_category === 'exclusive') {
+            if (task.target_user_ids) {
+                const targetUsers = task.target_user_ids.split(',').map(id => parseInt(id.trim()));
+                if (!targetUsers.includes(userId)) {
+                    shouldUpdate = false;
+                }
+            }
+            if (task.status === 'completed' || task.status === 'claimed') {
+                shouldUpdate = false;
+            }
+        }
+
+        if (!shouldUpdate) continue;
+
+        const startTime = task.task_category === 'daily' ? today.start : 
+                          (task.created_at || task.valid_from || new Date(0).toISOString());
+        
+        const durationResult = await getQuery(`
+            SELECT SUM(duration_seconds) as total_duration
+            FROM user_activity
+            WHERE user_id = ? AND activity_type = 'browse' AND created_at >= ?
+        `, [userId, startTime]);
+
+        const totalDuration = durationResult.total_duration || 0;
+        const isCompleted = totalDuration >= task.target_count;
+
+        if (task.user_task_id) {
+            await runQuery(`
+                UPDATE user_tasks 
+                SET progress = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            `, [totalDuration, isCompleted ? 'completed' : 'in_progress', task.user_task_id]);
+        } else {
+            await runQuery(`
+                INSERT INTO user_tasks (user_id, task_id, progress, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            `, [userId, task.id, totalDuration, isCompleted ? 'completed' : 'in_progress']);
+        }
+    }
+}
+
+app.get('/api/admin/tasks', isAdmin, async (req, res) => {
+    try {
+        const tasks = await allQuery(`
+            SELECT * FROM tasks ORDER BY sort_order ASC, created_at DESC
+        `);
+        res.json(tasks);
+    } catch (error) {
+        console.error('Get tasks error:', error);
+        res.status(500).json({ error: '获取任务列表失败' });
+    }
+});
+
+app.get('/api/admin/tasks/:id', isAdmin, async (req, res) => {
+    try {
+        const task = await getQuery('SELECT * FROM tasks WHERE id = ?', [req.params.id]);
+        if (!task) {
+            return res.status(404).json({ error: '任务不存在' });
+        }
+        res.json(task);
+    } catch (error) {
+        res.status(500).json({ error: '获取任务详情失败' });
+    }
+});
+
+app.post('/api/admin/tasks', isAdmin, async (req, res) => {
+    const { 
+        name, description, task_category, task_type, 
+        reward_amount, refresh_interval, valid_from, valid_to,
+        target_user_ids, target_count, sort_order, is_active
+    } = req.body;
+
+    if (!name || !task_category || !task_type) {
+        return res.status(400).json({ error: '任务名称、分类和类型是必填项' });
+    }
+
+    if (reward_amount === undefined || reward_amount < 0) {
+        return res.status(400).json({ error: '请输入有效的奖励金额' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO tasks (
+                name, description, task_category, task_type, reward_amount,
+                refresh_interval, valid_from, valid_to, target_user_ids,
+                target_count, sort_order, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        `, [
+            name, description || '', task_category, task_type, parseFloat(reward_amount) || 0,
+            parseInt(refresh_interval) || 0, valid_from || null, valid_to || null,
+            target_user_ids || null, parseInt(target_count) || 1,
+            parseInt(sort_order) || 0, is_active === undefined ? 1 : (is_active ? 1 : 0)
+        ]);
+
+        res.json({ success: true, task_id: result.lastID });
+    } catch (error) {
+        console.error('Create task error:', error);
+        res.status(500).json({ error: '创建任务失败' });
+    }
+});
+
+app.put('/api/admin/tasks/:id', isAdmin, async (req, res) => {
+    const taskId = req.params.id;
+    const { 
+        name, description, task_category, task_type, 
+        reward_amount, refresh_interval, valid_from, valid_to,
+        target_user_ids, target_count, sort_order, is_active
+    } = req.body;
+
+    try {
+        const existingTask = await getQuery('SELECT * FROM tasks WHERE id = ?', [taskId]);
+        if (!existingTask) {
+            return res.status(404).json({ error: '任务不存在' });
+        }
+
+        await runQuery(`
+            UPDATE tasks SET 
+                name = ?, description = ?, task_category = ?, task_type = ?, 
+                reward_amount = ?, refresh_interval = ?, valid_from = ?, valid_to = ?,
+                target_user_ids = ?, target_count = ?, sort_order = ?, is_active = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        `, [
+            name || existingTask.name,
+            description !== undefined ? description : existingTask.description,
+            task_category || existingTask.task_category,
+            task_type || existingTask.task_type,
+            reward_amount !== undefined ? parseFloat(reward_amount) : existingTask.reward_amount,
+            refresh_interval !== undefined ? parseInt(refresh_interval) : existingTask.refresh_interval,
+            valid_from !== undefined ? valid_from : existingTask.valid_from,
+            valid_to !== undefined ? valid_to : existingTask.valid_to,
+            target_user_ids !== undefined ? target_user_ids : existingTask.target_user_ids,
+            target_count !== undefined ? parseInt(target_count) : existingTask.target_count,
+            sort_order !== undefined ? parseInt(sort_order) : existingTask.sort_order,
+            is_active !== undefined ? (is_active ? 1 : 0) : existingTask.is_active,
+            taskId
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update task error:', error);
+        res.status(500).json({ error: '更新任务失败' });
+    }
+});
+
+app.delete('/api/admin/tasks/:id', isAdmin, async (req, res) => {
+    try {
+        const result = await runQuery('DELETE FROM tasks WHERE id = ?', [req.params.id]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '任务不存在' });
+        }
+        await runQuery('DELETE FROM user_tasks WHERE task_id = ?', [req.params.id]);
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除任务失败' });
+    }
+});
+
+app.get('/api/tasks', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const now = new Date();
+
+        await checkBrowseDurationTask(userId);
+
+        const allTasks = await allQuery(`
+            SELECT 
+                t.*,
+                ut.progress,
+                ut.status as user_status,
+                ut.last_complete_time,
+                ut.next_available_time
+            FROM tasks t
+            LEFT JOIN user_tasks ut ON t.id = ut.task_id AND ut.user_id = ?
+            WHERE t.is_active = 1
+            ORDER BY t.sort_order ASC, t.created_at DESC
+        `, [userId]);
+
+        const tasksByCategory = {
+            daily: [],
+            period: [],
+            exclusive: []
+        };
+
+        for (const task of allTasks) {
+            let taskStatus = 'available';
+            let canClaim = false;
+            let nextAvailableTime = null;
+
+            if (task.task_category === 'daily') {
+                if (task.refresh_interval && task.refresh_interval > 0) {
+                    if (task.next_available_time && new Date(task.next_available_time) > now) {
+                        taskStatus = 'cooling';
+                        nextAvailableTime = task.next_available_time;
+                    } else if (task.user_status === 'completed' || task.user_status === 'claimed') {
+                        taskStatus = 'completed';
+                        canClaim = task.user_status === 'completed';
+                    }
+                } else {
+                    if (isToday(task.last_complete_time)) {
+                        if (task.user_status === 'completed') {
+                            taskStatus = 'completed';
+                            canClaim = true;
+                        } else if (task.user_status === 'claimed') {
+                            taskStatus = 'claimed';
+                        }
+                    } else if (task.user_status === 'in_progress') {
+                        taskStatus = 'in_progress';
+                    }
+                }
+            } else if (task.task_category === 'period') {
+                let isInPeriod = true;
+                if (task.valid_from && new Date(task.valid_from) > now) {
+                    isInPeriod = false;
+                    taskStatus = 'not_started';
+                }
+                if (task.valid_to && new Date(task.valid_to) < now) {
+                    isInPeriod = false;
+                    taskStatus = 'expired';
+                }
+
+                if (isInPeriod) {
+                    if (task.user_status === 'claimed') {
+                        taskStatus = 'claimed';
+                    } else if (task.user_status === 'completed') {
+                        taskStatus = 'completed';
+                        canClaim = true;
+                    } else if (task.user_status === 'in_progress') {
+                        taskStatus = 'in_progress';
+                    }
+                }
+            } else if (task.task_category === 'exclusive') {
+                let isEligible = true;
+                if (task.target_user_ids) {
+                    const targetUsers = task.target_user_ids.split(',').map(id => parseInt(id.trim()));
+                    if (!targetUsers.includes(userId)) {
+                        isEligible = false;
+                    }
+                }
+
+                if (!isEligible) continue;
+
+                if (task.user_status === 'claimed') {
+                    taskStatus = 'claimed';
+                } else if (task.user_status === 'completed') {
+                    taskStatus = 'completed';
+                    canClaim = true;
+                } else if (task.user_status === 'in_progress') {
+                    taskStatus = 'in_progress';
+                }
+            }
+
+            tasksByCategory[task.task_category].push({
+                ...task,
+                display_status: taskStatus,
+                can_claim: canClaim,
+                next_available_time: nextAvailableTime
+            });
+        }
+
+        res.json(tasksByCategory);
+    } catch (error) {
+        console.error('Get user tasks error:', error);
+        res.status(500).json({ error: '获取任务列表失败' });
+    }
+});
+
+app.post('/api/tasks/signin', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const today = getTodayRange();
+
+        const existingSignin = await getQuery(`
+            SELECT * FROM user_activity 
+            WHERE user_id = ? AND activity_type = 'signin' 
+            AND created_at >= ? AND created_at <= ?
+        `, [userId, today.start, today.end]);
+
+        if (existingSignin) {
+            return res.status(400).json({ error: '今日已签到' });
+        }
+
+        await recordUserActivity(userId, 'signin');
+        await updateTaskProgress(userId, 'signin');
+
+        res.json({ success: true, message: '签到成功' });
+    } catch (error) {
+        console.error('Signin error:', error);
+        res.status(500).json({ error: '签到失败' });
+    }
+});
+
+app.post('/api/tasks/browse', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const { product_id, duration } = req.body;
+
+        if (duration && duration > 0) {
+            await recordUserActivity(userId, 'browse', product_id || null, parseInt(duration));
+            await checkBrowseDurationTask(userId);
+        }
+
+        if (product_id) {
+            await updateTaskProgress(userId, 'browse_products');
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Record browse error:', error);
+        res.status(500).json({ error: '记录浏览失败' });
+    }
+});
+
+app.post('/api/tasks/claim/:id', isAuthenticated, async (req, res) => {
+    const userId = req.session.userId;
+    const taskId = req.params.id;
+
+    try {
+        const task = await getQuery('SELECT * FROM tasks WHERE id = ? AND is_active = 1', [taskId]);
+        if (!task) {
+            return res.status(404).json({ error: '任务不存在或已下架' });
+        }
+
+        const userTask = await getQuery(`
+            SELECT * FROM user_tasks WHERE user_id = ? AND task_id = ?
+        `, [userId, taskId]);
+
+        if (!userTask || userTask.status !== 'completed') {
+            return res.status(400).json({ error: '任务未完成，无法领取奖励' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            await runQuery(`
+                UPDATE users SET balance = balance + ? WHERE id = ?
+            `, [task.reward_amount, userId]);
+
+            const now = new Date();
+            let nextAvailableTime = null;
+            if (task.task_category === 'daily' && task.refresh_interval && task.refresh_interval > 0) {
+                nextAvailableTime = new Date(now.getTime() + task.refresh_interval * 60 * 1000).toISOString();
+            }
+
+            await runQuery(`
+                UPDATE user_tasks 
+                SET status = 'claimed', last_complete_time = CURRENT_TIMESTAMP, 
+                    next_available_time = ?, progress = 0, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            `, [nextAvailableTime, userTask.id]);
+
+            await runQuery(`
+                INSERT INTO task_rewards (user_id, task_id, task_name, reward_amount, created_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `, [userId, taskId, task.name, task.reward_amount]);
+
+            await runQuery('COMMIT');
+
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [userId]);
+
+            res.json({
+                success: true,
+                reward_amount: task.reward_amount,
+                new_balance: updatedUser.balance,
+                message: `领取成功！获得 ¥${task.reward_amount}`
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Claim reward error:', error);
+        res.status(500).json({ error: '领取奖励失败' });
+    }
+});
+
+app.get('/api/tasks/rewards', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const { page = 1, pageSize = 20 } = req.query;
+        const offset = (parseInt(page) - 1) * parseInt(pageSize);
+
+        const countResult = await getQuery(`
+            SELECT COUNT(*) as total FROM task_rewards WHERE user_id = ?
+        `, [userId]);
+
+        const rewards = await allQuery(`
+            SELECT * FROM task_rewards 
+            WHERE user_id = ? 
+            ORDER BY created_at DESC 
+            LIMIT ? OFFSET ?
+        `, [userId, parseInt(pageSize), offset]);
+
+        const totalResult = await getQuery(`
+            SELECT SUM(reward_amount) as total_earned FROM task_rewards WHERE user_id = ?
+        `, [userId]);
+
+        res.json({
+            rewards,
+            pagination: {
+                page: parseInt(page),
+                pageSize: parseInt(pageSize),
+                total: countResult.total,
+                totalPages: Math.ceil(countResult.total / parseInt(pageSize))
+            },
+            total_earned: totalResult.total_earned || 0
+        });
+    } catch (error) {
+        console.error('Get rewards error:', error);
+        res.status(500).json({ error: '获取奖励记录失败' });
+    }
+});
+
+app.get('/api/tasks/signin/status', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const today = getTodayRange();
+
+        const existingSignin = await getQuery(`
+            SELECT * FROM user_activity 
+            WHERE user_id = ? AND activity_type = 'signin' 
+            AND created_at >= ? AND created_at <= ?
+        `, [userId, today.start, today.end]);
+
+        res.json({
+            has_signed_in: !!existingSignin,
+            signin_time: existingSignin ? existingSignin.created_at : null
+        });
+    } catch (error) {
+        res.status(500).json({ error: '获取签到状态失败' });
     }
 });
 
