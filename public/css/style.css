@@ -1089,3 +1089,311 @@ body {
         font-size: 14px;
     }
 }
+
+.level-badge {
+    background: linear-gradient(135deg, #f39c12 0%, #e67e22 100%);
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.level-info-card {
+    background: white;
+    border-radius: 16px;
+    padding: 25px;
+    margin-bottom: 30px;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.08);
+}
+
+.level-info-card h3 {
+    font-size: 18px;
+    margin-bottom: 20px;
+    color: #1a1a2e;
+}
+
+.level-current {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.level-current .level-name {
+    font-size: 20px;
+    font-weight: 700;
+    color: #667eea;
+}
+
+.level-current .growth-value {
+    font-size: 14px;
+    color: #7f8c8d;
+}
+
+.level-progress-bar {
+    height: 10px;
+    background: #e9ecef;
+    border-radius: 5px;
+    overflow: hidden;
+    margin-bottom: 10px;
+}
+
+.level-progress-fill {
+    height: 100%;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border-radius: 5px;
+    transition: width 0.5s ease;
+}
+
+.level-next-info {
+    font-size: 13px;
+    color: #7f8c8d;
+    text-align: center;
+}
+
+.level-next-info .next-level-name {
+    color: #667eea;
+    font-weight: 600;
+}
+
+.level-next-info .growth-needed {
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.coupon-card {
+    display: flex;
+    background: white;
+    border-radius: 12px;
+    margin-bottom: 15px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    overflow: hidden;
+    position: relative;
+}
+
+.coupon-card::before {
+    content: '';
+    position: absolute;
+    left: 120px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 5px,
+        #f0f0f0 5px,
+        #f0f0f0 10px
+    );
+}
+
+.coupon-left {
+    width: 120px;
+    padding: 20px;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.coupon-card.used .coupon-left {
+    background: linear-gradient(135deg, #bdc3c7 0%, #95a5a6 100%);
+}
+
+.coupon-amount {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 5px;
+}
+
+.coupon-desc {
+    font-size: 12px;
+    opacity: 0.9;
+}
+
+.coupon-right {
+    flex: 1;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.coupon-level {
+    font-size: 16px;
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.coupon-condition,
+.coupon-date {
+    font-size: 13px;
+    color: #7f8c8d;
+    margin-top: 5px;
+}
+
+.coupon-status {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 10px;
+}
+
+.coupon-status:not(.used) {
+    color: #27ae60;
+}
+
+.coupon-status.used {
+    color: #95a5a6;
+}
+
+.coupon-card.used {
+    opacity: 0.7;
+}
+
+.empty-text {
+    text-align: center;
+    padding: 40px;
+    color: #999;
+    font-size: 14px;
+}
+
+.coupon-selector-container {
+    margin-bottom: 20px;
+}
+
+.coupon-selector {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.coupon-selector .form-label {
+    font-size: 14px;
+    font-weight: 500;
+    color: #495057;
+    margin-bottom: 5px;
+}
+
+.coupon-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border: 2px solid #e9ecef;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.3s;
+}
+
+.coupon-option:hover {
+    border-color: #667eea;
+    background: rgba(102, 126, 234, 0.05);
+}
+
+.coupon-option.selected {
+    border-color: #667eea;
+    background: rgba(102, 126, 234, 0.1);
+}
+
+.coupon-option-text {
+    font-size: 14px;
+    color: #495057;
+}
+
+.coupon-option-amount {
+    font-size: 18px;
+    font-weight: 700;
+    color: #e74c3c;
+}
+
+.coupon-option-desc {
+    font-size: 12px;
+    color: #7f8c8d;
+    margin-left: 8px;
+}
+
+.admin-tabs {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 25px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.admin-tab-btn {
+    padding: 12px 24px;
+    border: none;
+    background: none;
+    font-size: 15px;
+    font-weight: 500;
+    color: #666;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.3s;
+    margin-bottom: -2px;
+}
+
+.admin-tab-btn.active {
+    color: #667eea;
+}
+
+.admin-tab-btn.active::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: #667eea;
+}
+
+.admin-tab-btn:hover {
+    color: #667eea;
+}
+
+.admin-level-card {
+    background: white;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 15px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.level-info-main {
+    flex: 1;
+}
+
+.level-info-main .level-name {
+    font-size: 18px;
+    font-weight: 600;
+    color: #1a1a2e;
+    margin-bottom: 8px;
+}
+
+.level-info-main .level-growth,
+.level-info-main .level-coupon {
+    font-size: 14px;
+    color: #7f8c8d;
+    margin-bottom: 5px;
+}
+
+.level-info-main .level-growth span,
+.level-info-main .level-coupon span {
+    color: #667eea;
+    font-weight: 600;
+}
+
+.checkout-summary {
+    background: #f8f9fa;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 20px;
+}
+
+.checkout-details {
+    margin-bottom: 20px;
+}

@@ -129,18 +129,63 @@ app.post('/api/logout', (req, res) => {
     res.json({ success: true });
 });
 
+async function getUserLevel(growthValue) {
+    const level = await getQuery(`
+        SELECT * FROM user_levels 
+        WHERE min_growth <= ? 
+        AND (max_growth IS NULL OR max_growth >= ?)
+        ORDER BY sort_order DESC
+        LIMIT 1
+    `, [growthValue, growthValue]);
+    return level;
+}
+
+async function getAvailableLevelsForUser(userId, growthValue) {
+    const claimedLevels = await allQuery(`
+        SELECT level_id FROM user_level_rewards WHERE user_id = ?
+    `, [userId]);
+    const claimedLevelIds = claimedLevels.map(l => l.level_id);
+
+    const availableLevels = await allQuery(`
+        SELECT * FROM user_levels 
+        WHERE min_growth <= ? 
+        ORDER BY sort_order ASC
+    `, [growthValue]);
+
+    return availableLevels.map(level => ({
+        ...level,
+        is_claimed: claimedLevelIds.includes(level.id)
+    }));
+}
+
 app.get('/api/user', isAuthenticated, async (req, res) => {
     try {
-        const user = await getQuery('SELECT id, username, balance, is_admin FROM users WHERE id = ?', [req.session.userId]);
+        const user = await getQuery('SELECT id, username, balance, is_admin, growth_value FROM users WHERE id = ?', [req.session.userId]);
         if (user) {
+            const level = await getUserLevel(user.growth_value);
+            const availableLevels = await getAvailableLevelsForUser(user.id, user.growth_value);
+            const nextLevel = await getQuery(`
+                SELECT * FROM user_levels 
+                WHERE min_growth > ? 
+                ORDER BY sort_order ASC
+                LIMIT 1
+            `, [user.growth_value]);
+
             res.json({
-                ...user,
-                is_admin: user.is_admin === 1
+                id: user.id,
+                username: user.username,
+                balance: user.balance,
+                is_admin: user.is_admin === 1,
+                growth_value: user.growth_value,
+                current_level: level,
+                next_level: nextLevel,
+                available_levels: availableLevels
             });
         } else {
             res.status(404).json({ error: '用户不存在' });
         }
     } catch (error) {
+        console.error('Get user error:', error);
         res.status(500).json({ error: '获取用户信息失败' });
     }
 });
@@ -310,6 +355,7 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
 
 app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
     const orderId = req.params.id;
+    const { coupon_id } = req.body;
     
     try {
         const order = await getQuery(`
@@ -331,42 +377,81 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
+        let coupon = null;
+        let couponDiscount = 0;
+        
+        if (coupon_id) {
+            coupon = await getQuery(`
+                SELECT * FROM coupons 
+                WHERE id = ? AND user_id = ? AND is_used = 0
+            `, [coupon_id, req.session.userId]);
+            
+            if (!coupon) {
+                return res.status(400).json({ error: '优惠券不存在或已被使用' });
+            }
+            couponDiscount = coupon.amount;
+        }
+
+        const actualPayAmount = Math.max(0, order.total_price - couponDiscount);
+
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
 
-        if (user.balance < order.total_price) {
+        if (user.balance < actualPayAmount) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: order.total_price,
-                current: user.balance
+                required: actualPayAmount,
+                current: user.balance,
+                coupon_discount: couponDiscount
             });
         }
 
         await runQuery('BEGIN TRANSACTION');
 
         try {
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
+            if (actualPayAmount > 0) {
+                await runQuery('UPDATE users SET balance = balance - ?, growth_value = growth_value + ? WHERE id = ?', [actualPayAmount, order.total_price, req.session.userId]);
+            } else {
+                await runQuery('UPDATE users SET growth_value = growth_value + ? WHERE id = ?', [order.total_price, req.session.userId]);
+            }
+            
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
-            await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
+            
+            if (coupon) {
+                await runQuery(`
+                    UPDATE orders SET status = ?, coupon_id = ? WHERE id = ?
+                `, ['paid', coupon_id, orderId]);
+                
+                await runQuery(`
+                    UPDATE coupons SET is_used = 1, used_at = CURRENT_TIMESTAMP, order_id = ? WHERE id = ?
+                `, [orderId, coupon_id]);
+            } else {
+                await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
+            }
 
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance, growth_value FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
                 success: true, 
                 order_id: orderId,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                growth_value: updatedUser.growth_value,
+                coupon_used: coupon ? true : false,
+                coupon_discount: couponDiscount,
+                actual_pay: actualPayAmount
             });
         } catch (error) {
             await runQuery('ROLLBACK');
             throw error;
         }
     } catch (error) {
+        console.error('Pay order error:', error);
         res.status(500).json({ error: '付款失败' });
     }
 });
 
 app.post('/api/purchase', isAuthenticated, async (req, res) => {
-    const { product_id, quantity } = req.body;
+    const { product_id, quantity, coupon_id } = req.body;
     
     if (!product_id || !quantity || quantity <= 0) {
         return res.status(400).json({ error: '商品ID和数量是必填项' });
@@ -383,39 +468,82 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
         }
 
         const totalPrice = product.price * quantity;
+        
+        let coupon = null;
+        let couponDiscount = 0;
+        
+        if (coupon_id) {
+            coupon = await getQuery(`
+                SELECT * FROM coupons 
+                WHERE id = ? AND user_id = ? AND is_used = 0
+            `, [coupon_id, req.session.userId]);
+            
+            if (!coupon) {
+                return res.status(400).json({ error: '优惠券不存在或已被使用' });
+            }
+            couponDiscount = coupon.amount;
+        }
+
+        const actualPayAmount = Math.max(0, totalPrice - couponDiscount);
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
 
-        if (user.balance < totalPrice) {
+        if (user.balance < actualPayAmount) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: totalPrice,
-                current: user.balance
+                required: actualPayAmount,
+                current: user.balance,
+                coupon_discount: couponDiscount
             });
         }
 
         await runQuery('BEGIN TRANSACTION');
 
         try {
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
+            if (actualPayAmount > 0) {
+                await runQuery('UPDATE users SET balance = balance - ?, growth_value = growth_value + ? WHERE id = ?', [actualPayAmount, totalPrice, req.session.userId]);
+            } else {
+                await runQuery('UPDATE users SET growth_value = growth_value + ? WHERE id = ?', [totalPrice, req.session.userId]);
+            }
+            
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, product_id]);
-            const result = await runQuery(`
-                INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                VALUES (?, ?, ?, ?, 'paid')
-            `, [req.session.userId, product_id, quantity, totalPrice]);
+            
+            let orderId;
+            if (coupon) {
+                const result = await runQuery(`
+                    INSERT INTO orders (user_id, product_id, quantity, total_price, status, coupon_id)
+                    VALUES (?, ?, ?, ?, 'paid', ?)
+                `, [req.session.userId, product_id, quantity, totalPrice, coupon_id]);
+                orderId = result.lastID;
+                
+                await runQuery(`
+                    UPDATE coupons SET is_used = 1, used_at = CURRENT_TIMESTAMP, order_id = ? WHERE id = ?
+                `, [orderId, coupon_id]);
+            } else {
+                const result = await runQuery(`
+                    INSERT INTO orders (user_id, product_id, quantity, total_price, status)
+                    VALUES (?, ?, ?, ?, 'paid')
+                `, [req.session.userId, product_id, quantity, totalPrice]);
+                orderId = result.lastID;
+            }
 
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance, growth_value FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
                 success: true, 
-                order_id: result.lastID,
-                new_balance: updatedUser.balance
+                order_id: orderId,
+                new_balance: updatedUser.balance,
+                growth_value: updatedUser.growth_value,
+                coupon_used: coupon ? true : false,
+                coupon_discount: couponDiscount,
+                actual_pay: actualPayAmount
             });
         } catch (error) {
             await runQuery('ROLLBACK');
             throw error;
         }
     } catch (error) {
+        console.error('Purchase error:', error);
         res.status(500).json({ error: '购买失败' });
     }
 });
@@ -610,7 +738,7 @@ app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
 });
 
 app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
-    const { item_ids } = req.body;
+    const { item_ids, coupon_id } = req.body;
 
     if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
         return res.status(400).json({ error: '请选择要结算的商品' });
@@ -660,12 +788,30 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
+        let coupon = null;
+        let couponDiscount = 0;
+        
+        if (coupon_id) {
+            coupon = await getQuery(`
+                SELECT * FROM coupons 
+                WHERE id = ? AND user_id = ? AND is_used = 0
+            `, [coupon_id, req.session.userId]);
+            
+            if (!coupon) {
+                return res.status(400).json({ error: '优惠券不存在或已被使用' });
+            }
+            couponDiscount = coupon.amount;
+        }
+
+        const actualPayAmount = Math.max(0, totalPrice - couponDiscount);
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user.balance < totalPrice) {
+
+        if (user.balance < actualPayAmount) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: totalPrice,
-                current: user.balance
+                required: actualPayAmount,
+                current: user.balance,
+                coupon_discount: couponDiscount
             });
         }
 
@@ -673,30 +819,60 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
         try {
             const orderIds = [];
-            for (const item of cartItems) {
+            let firstOrderId = null;
+            
+            for (let i = 0; i < cartItems.length; i++) {
+                const item = cartItems[i];
                 const itemTotal = item.price * item.quantity;
-                const result = await runQuery(`
-                    INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                    VALUES (?, ?, ?, ?, 'paid')
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
+                
+                let result;
+                if (coupon && i === 0) {
+                    result = await runQuery(`
+                        INSERT INTO orders (user_id, product_id, quantity, total_price, status, coupon_id)
+                        VALUES (?, ?, ?, ?, 'paid', ?)
+                    `, [req.session.userId, item.product_id, item.quantity, itemTotal, coupon_id]);
+                } else {
+                    result = await runQuery(`
+                        INSERT INTO orders (user_id, product_id, quantity, total_price, status)
+                        VALUES (?, ?, ?, ?, 'paid')
+                    `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
+                }
+                
                 orderIds.push(result.lastID);
+                if (i === 0) {
+                    firstOrderId = result.lastID;
+                }
 
                 await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
             }
 
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
+            if (actualPayAmount > 0) {
+                await runQuery('UPDATE users SET balance = balance - ?, growth_value = growth_value + ? WHERE id = ?', [actualPayAmount, totalPrice, req.session.userId]);
+            } else {
+                await runQuery('UPDATE users SET growth_value = growth_value + ? WHERE id = ?', [totalPrice, req.session.userId]);
+            }
+
+            if (coupon && firstOrderId) {
+                await runQuery(`
+                    UPDATE coupons SET is_used = 1, used_at = CURRENT_TIMESTAMP, order_id = ? WHERE id = ?
+                `, [firstOrderId, coupon_id]);
+            }
 
             const placeholders = item_ids.map(() => '?').join(',');
             await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
 
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance, growth_value FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
                 success: true, 
                 order_ids: orderIds,
                 total_price: totalPrice,
                 new_balance: updatedUser.balance,
+                growth_value: updatedUser.growth_value,
+                coupon_used: coupon ? true : false,
+                coupon_discount: couponDiscount,
+                actual_pay: actualPayAmount,
                 details: orderDetails
             });
         } catch (error) {
@@ -706,6 +882,188 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+app.get('/api/admin/levels', isAdmin, async (req, res) => {
+    try {
+        const levels = await allQuery('SELECT * FROM user_levels ORDER BY sort_order ASC');
+        res.json(levels);
+    } catch (error) {
+        console.error('Get levels error:', error);
+        res.status(500).json({ error: '获取等级列表失败' });
+    }
+});
+
+app.get('/api/admin/levels/:id', isAdmin, async (req, res) => {
+    try {
+        const level = await getQuery('SELECT * FROM user_levels WHERE id = ?', [req.params.id]);
+        if (level) {
+            res.json(level);
+        } else {
+            res.status(404).json({ error: '等级不存在' });
+        }
+    } catch (error) {
+        console.error('Get level error:', error);
+        res.status(500).json({ error: '获取等级信息失败' });
+    }
+});
+
+app.post('/api/admin/levels', isAdmin, async (req, res) => {
+    const { level_name, min_growth, max_growth, coupon_amount, sort_order } = req.body;
+    
+    if (!level_name || min_growth === undefined || coupon_amount === undefined) {
+        return res.status(400).json({ error: '等级名称、最低成长值和优惠券金额是必填项' });
+    }
+
+    if (parseFloat(min_growth) < 0 || parseFloat(coupon_amount) < 0) {
+        return res.status(400).json({ error: '成长值和优惠券金额不能为负数' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO user_levels (level_name, min_growth, max_growth, coupon_amount, sort_order)
+            VALUES (?, ?, ?, ?, ?)
+        `, [
+            level_name, 
+            parseFloat(min_growth), 
+            max_growth !== '' && max_growth !== null ? parseFloat(max_growth) : null,
+            parseFloat(coupon_amount),
+            parseInt(sort_order) || 0
+        ]);
+
+        res.json({ success: true, level_id: result.lastID });
+    } catch (error) {
+        console.error('Create level error:', error);
+        res.status(500).json({ error: '创建等级失败' });
+    }
+});
+
+app.put('/api/admin/levels/:id', isAdmin, async (req, res) => {
+    const levelId = req.params.id;
+    const { level_name, min_growth, max_growth, coupon_amount, sort_order } = req.body;
+    
+    try {
+        const existingLevel = await getQuery('SELECT * FROM user_levels WHERE id = ?', [levelId]);
+        if (!existingLevel) {
+            return res.status(404).json({ error: '等级不存在' });
+        }
+
+        await runQuery(`
+            UPDATE user_levels 
+            SET level_name = ?, min_growth = ?, max_growth = ?, coupon_amount = ?, sort_order = ?
+            WHERE id = ?
+        `, [
+            level_name || existingLevel.level_name,
+            min_growth !== undefined ? parseFloat(min_growth) : existingLevel.min_growth,
+            max_growth !== undefined && max_growth !== '' ? parseFloat(max_growth) : null,
+            coupon_amount !== undefined ? parseFloat(coupon_amount) : existingLevel.coupon_amount,
+            sort_order !== undefined ? parseInt(sort_order) : existingLevel.sort_order,
+            levelId
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update level error:', error);
+        res.status(500).json({ error: '更新等级失败' });
+    }
+});
+
+app.delete('/api/admin/levels/:id', isAdmin, async (req, res) => {
+    const levelId = req.params.id;
+    
+    try {
+        const level = await getQuery('SELECT * FROM user_levels WHERE id = ?', [levelId]);
+        if (!level) {
+            return res.status(404).json({ error: '等级不存在' });
+        }
+
+        const couponsCount = await getQuery('SELECT COUNT(*) as count FROM coupons WHERE level_id = ?', [levelId]);
+        if (couponsCount.count > 0) {
+            return res.status(400).json({ error: '该等级已有用户领取优惠券，无法删除' });
+        }
+
+        const rewardsCount = await getQuery('SELECT COUNT(*) as count FROM user_level_rewards WHERE level_id = ?', [levelId]);
+        if (rewardsCount.count > 0) {
+            return res.status(400).json({ error: '该等级已有用户领取奖励，无法删除' });
+        }
+
+        await runQuery('DELETE FROM user_levels WHERE id = ?', [levelId]);
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete level error:', error);
+        res.status(500).json({ error: '删除等级失败' });
+    }
+});
+
+app.get('/api/user/coupons', isAuthenticated, async (req, res) => {
+    try {
+        const coupons = await allQuery(`
+            SELECT c.*, ul.level_name
+            FROM coupons c
+            LEFT JOIN user_levels ul ON c.level_id = ul.id
+            WHERE c.user_id = ?
+            ORDER BY c.created_at DESC
+        `, [req.session.userId]);
+        res.json(coupons);
+    } catch (error) {
+        console.error('Get coupons error:', error);
+        res.status(500).json({ error: '获取优惠券列表失败' });
+    }
+});
+
+app.post('/api/user/claim-level-coupon/:levelId', isAuthenticated, async (req, res) => {
+    const levelId = req.params.levelId;
+    const userId = req.session.userId;
+    
+    try {
+        const level = await getQuery('SELECT * FROM user_levels WHERE id = ?', [levelId]);
+        if (!level) {
+            return res.status(404).json({ error: '等级不存在' });
+        }
+
+        const user = await getQuery('SELECT growth_value FROM users WHERE id = ?', [userId]);
+        if (!user) {
+            return res.status(404).json({ error: '用户不存在' });
+        }
+
+        if (user.growth_value < level.min_growth) {
+            return res.status(400).json({ error: '成长值不足，无法领取该等级优惠券' });
+        }
+
+        const existingReward = await getQuery('SELECT * FROM user_level_rewards WHERE user_id = ? AND level_id = ?', [userId, levelId]);
+        if (existingReward) {
+            return res.status(400).json({ error: '您已经领取过该等级的优惠券' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            await runQuery(`
+                INSERT INTO user_level_rewards (user_id, level_id, claimed_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+            `, [userId, levelId]);
+
+            const couponResult = await runQuery(`
+                INSERT INTO coupons (user_id, level_id, amount, is_used, created_at)
+                VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP)
+            `, [userId, levelId, level.coupon_amount]);
+
+            await runQuery('COMMIT');
+
+            res.json({ 
+                success: true, 
+                coupon_id: couponResult.lastID,
+                amount: level.coupon_amount,
+                level_name: level.level_name
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Claim coupon error:', error);
+        res.status(500).json({ error: '领取优惠券失败' });
     }
 });
 
