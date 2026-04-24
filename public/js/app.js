@@ -6,6 +6,9 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentMessageTab = 'all';
+let isSubscribed = false;
+let unreadCount = 0;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -40,6 +43,7 @@ function setGuestMode() {
     document.getElementById('user-menu').style.display = 'flex';
     document.getElementById('logged-in-menu').style.display = 'none';
     document.getElementById('guest-notice').style.display = 'block';
+    hideNotificationPanel();
 }
 
 function setLoggedInUser(user) {
@@ -55,6 +59,8 @@ function setLoggedInUser(user) {
     } else {
         document.getElementById('admin-btn').style.display = 'none';
     }
+
+    loadUnreadCount();
 }
 
 function showPage(page) {
@@ -67,6 +73,10 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+    } else if (page === 'messages') {
+        loadMessages();
+    } else if (page === 'subscriptions') {
+        loadSubscriptions();
     }
 }
 
@@ -313,14 +323,34 @@ async function viewProduct(productId) {
         updateTotalPrice();
         
         const purchaseSection = document.getElementById('purchase-section');
+        const subscriptionSection = document.getElementById('subscription-section');
         const loginHint = document.getElementById('login-hint');
+        const subscriptionHint = document.getElementById('subscription-hint');
+        const subscribeBtn = document.getElementById('subscribe-btn');
         
-        if (currentUser) {
+        if (product.stock > 0) {
             purchaseSection.style.display = 'block';
-            loginHint.style.display = 'none';
+            subscriptionSection.style.display = 'none';
+            
+            if (currentUser) {
+                loginHint.style.display = 'none';
+            } else {
+                loginHint.style.display = 'block';
+            }
         } else {
-            purchaseSection.style.display = 'block';
-            loginHint.style.display = 'block';
+            purchaseSection.style.display = 'none';
+            subscriptionSection.style.display = 'block';
+            
+            if (currentUser) {
+                subscriptionHint.style.display = 'none';
+                await checkSubscriptionStatus(productId);
+                subscribeBtn.textContent = isSubscribed ? '取消订阅' : '订阅到货通知';
+                subscribeBtn.className = isSubscribed ? 'btn btn-secondary btn-large' : 'btn btn-primary btn-large';
+            } else {
+                subscriptionHint.style.display = 'block';
+                subscribeBtn.textContent = '订阅到货通知';
+                subscribeBtn.className = 'btn btn-primary btn-large';
+            }
         }
         
         showModal('product');
@@ -546,21 +576,25 @@ async function payOrderFromList(orderId, productId, productName, productPrice, q
     showCheckoutModal();
 }
 
-function editProduct(productId) {
+async function editProduct(productId) {
     clearPreview();
-    fetch(`/api/products/${productId}`)
-        .then(response => response.json())
-        .then(product => {
-            document.getElementById('edit-product-id').value = product.id;
-            document.getElementById('product-name').value = product.name;
-            document.getElementById('product-image-url').value = product.image || '';
-            document.getElementById('product-stock').value = product.stock;
-            document.getElementById('product-price').value = product.price;
-            document.getElementById('product-description').value = product.description || '';
-            document.getElementById('add-product-title').textContent = '编辑商品';
-            showModal('add-product');
-        })
-        .catch(() => showToast('加载商品信息失败'));
+    try {
+        const response = await fetch(`/api/products/${productId}`);
+        const product = await response.json();
+        
+        document.getElementById('edit-product-id').value = product.id;
+        document.getElementById('product-name').value = product.name;
+        document.getElementById('product-image-url').value = product.image || '';
+        document.getElementById('product-stock').value = product.stock;
+        document.getElementById('product-price').value = product.price;
+        document.getElementById('product-description').value = product.description || '';
+        document.getElementById('add-product-title').textContent = '编辑商品';
+        
+        await loadStockAlertThreshold(productId);
+        showModal('add-product');
+    } catch (error) {
+        showToast('加载商品信息失败');
+    }
 }
 
 function clearProductForm() {
@@ -570,6 +604,7 @@ function clearProductForm() {
     document.getElementById('product-stock').value = '';
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
+    document.getElementById('stock-alert-threshold').value = 10;
     document.getElementById('add-product-title').textContent = '上架新商品';
     clearPreview();
 }
@@ -578,6 +613,7 @@ async function handleAddProduct(e) {
     e.preventDefault();
     
     const editId = document.getElementById('edit-product-id').value;
+    const threshold = document.getElementById('stock-alert-threshold').value;
     const formData = new FormData();
     
     formData.append('name', document.getElementById('product-name').value);
@@ -596,6 +632,7 @@ async function handleAddProduct(e) {
     
     try {
         let response;
+        let productId;
         const url = editId ? `/api/products/${editId}` : '/api/products';
         const method = editId ? 'PUT' : 'POST';
         
@@ -607,6 +644,12 @@ async function handleAddProduct(e) {
         const data = await response.json();
         
         if (response.ok) {
+            productId = editId || data.product_id;
+            
+            if (productId && threshold) {
+                await saveStockAlertThreshold(productId, threshold);
+            }
+            
             hideModal('add-product');
             clearProductForm();
             loadAdminProducts();
@@ -1159,3 +1202,394 @@ function showPage(page) {
         loadCart();
     }
 }
+
+async function loadUnreadCount() {
+    if (!currentUser) return;
+    
+    try {
+        const response = await fetch('/api/messages/unread-count');
+        if (response.ok) {
+            const data = await response.json();
+            unreadCount = data.count;
+            updateNotificationBadge();
+        }
+    } catch (error) {
+        console.error('Load unread count error:', error);
+    }
+}
+
+function updateNotificationBadge() {
+    const badge = document.getElementById('notification-badge');
+    if (badge) {
+        if (unreadCount > 0) {
+            badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
+            badge.style.display = 'inline-block';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+}
+
+function toggleNotificationPanel() {
+    const panel = document.getElementById('notification-panel');
+    if (panel.style.display === 'none' || panel.style.display === '') {
+        showNotificationPanel();
+    } else {
+        hideNotificationPanel();
+    }
+}
+
+function showNotificationPanel() {
+    const panel = document.getElementById('notification-panel');
+    panel.style.display = 'block';
+    loadNotificationPanel();
+}
+
+function hideNotificationPanel() {
+    const panel = document.getElementById('notification-panel');
+    if (panel) {
+        panel.style.display = 'none';
+    }
+}
+
+async function loadNotificationPanel() {
+    if (!currentUser) return;
+    
+    try {
+        const response = await fetch('/api/messages');
+        if (response.ok) {
+            const messages = await response.json();
+            renderNotificationPanel(messages);
+        }
+    } catch (error) {
+        console.error('Load notification panel error:', error);
+    }
+}
+
+function renderNotificationPanel(messages) {
+    const list = document.getElementById('notification-list');
+    
+    if (!messages || messages.length === 0) {
+        list.innerHTML = '<div class="empty-notification">暂无消息</div>';
+        return;
+    }
+
+    const recentMessages = messages.slice(0, 5);
+    
+    list.innerHTML = recentMessages.map(msg => `
+        <div class="notification-item ${msg.is_read === 0 ? 'unread' : ''}" onclick="handleNotificationClick(${msg.id}, ${msg.is_read === 0})">
+            <div class="notification-icon ${msg.type}">
+                ${msg.type === 'stock_alert' ? '⚠️' : '📦'}
+            </div>
+            <div class="notification-content">
+                <h4 class="notification-title">${msg.title}</h4>
+                <p class="notification-text">${msg.content}</p>
+                <span class="notification-time">${formatTime(msg.created_at)}</span>
+            </div>
+            ${msg.is_read === 0 ? '<div class="unread-dot"></div>' : ''}
+        </div>
+    `).join('');
+}
+
+function formatTime(timestamp) {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const diff = now - date;
+    
+    if (diff < 60000) {
+        return '刚刚';
+    } else if (diff < 3600000) {
+        return `${Math.floor(diff / 60000)} 分钟前`;
+    } else if (diff < 86400000) {
+        return `${Math.floor(diff / 3600000)} 小时前`;
+    } else if (diff < 604800000) {
+        return `${Math.floor(diff / 86400000)} 天前`;
+    } else {
+        return date.toLocaleDateString('zh-CN');
+    }
+}
+
+async function handleNotificationClick(messageId, isUnread) {
+    if (isUnread) {
+        try {
+            await fetch(`/api/messages/${messageId}/read`, { method: 'PUT' });
+            unreadCount--;
+            updateNotificationBadge();
+        } catch (error) {
+            console.error('Mark as read error:', error);
+        }
+    }
+    loadNotificationPanel();
+}
+
+async function markAllAsRead() {
+    if (!currentUser) return;
+    
+    try {
+        const response = await fetch('/api/messages/read-all', { method: 'PUT' });
+        if (response.ok) {
+            unreadCount = 0;
+            updateNotificationBadge();
+            loadNotificationPanel();
+            showToast('已标记所有消息为已读');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function loadMessages() {
+    if (!currentUser) {
+        showPage('shop');
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/messages');
+        if (response.ok) {
+            const messages = await response.json();
+            renderMessages(messages);
+        }
+    } catch (error) {
+        console.error('Load messages error:', error);
+        showToast('加载消息列表失败');
+    }
+}
+
+function switchMessageTab(tab) {
+    currentMessageTab = tab;
+    document.querySelectorAll('.messages-tabs .tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    loadMessages();
+}
+
+function renderMessages(messages) {
+    const container = document.getElementById('messages-container');
+    
+    let filteredMessages = messages;
+    if (currentMessageTab === 'unread') {
+        filteredMessages = messages.filter(msg => msg.is_read === 0);
+    }
+    
+    if (!filteredMessages || filteredMessages.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🔔</div>
+                <p>${currentMessageTab === 'unread' ? '暂无未读消息' : '暂无消息'}</p>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = filteredMessages.map(msg => `
+        <div class="message-card ${msg.is_read === 0 ? 'unread' : ''}">
+            <div class="message-icon ${msg.type}">
+                ${msg.type === 'stock_alert' ? '⚠️' : '📦'}
+            </div>
+            <div class="message-content">
+                <div class="message-header">
+                    <h4 class="message-title">${msg.title}</h4>
+                    <span class="message-time">${formatTime(msg.created_at)}</span>
+                </div>
+                <p class="message-text">${msg.content}</p>
+                ${msg.product_name ? `
+                    <div class="message-product" onclick="viewProduct(${msg.product_id})">
+                        <img src="${msg.product_image || ''}" alt="${msg.product_name}">
+                        <span>${msg.product_name}</span>
+                    </div>
+                ` : ''}
+            </div>
+            ${msg.is_read === 0 ? `
+                <button class="btn btn-secondary btn-small" onclick="markMessageAsRead(${msg.id})">标记已读</button>
+            ` : ''}
+        </div>
+    `).join('');
+}
+
+async function markMessageAsRead(messageId) {
+    try {
+        const response = await fetch(`/api/messages/${messageId}/read`, { method: 'PUT' });
+        if (response.ok) {
+            unreadCount--;
+            updateNotificationBadge();
+            loadMessages();
+            showToast('已标记为已读');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function checkSubscriptionStatus(productId) {
+    if (!currentUser) {
+        isSubscribed = false;
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/subscriptions/check/${productId}`);
+        if (response.ok) {
+            const data = await response.json();
+            isSubscribed = data.is_subscribed;
+        }
+    } catch (error) {
+        console.error('Check subscription status error:', error);
+        isSubscribed = false;
+    }
+}
+
+async function toggleSubscription() {
+    if (!currentUser) {
+        hideModal('product');
+        showModal('login');
+        showToast('请先登录');
+        return;
+    }
+    
+    if (!currentProduct) return;
+    
+    const subscribeBtn = document.getElementById('subscribe-btn');
+    
+    try {
+        if (isSubscribed) {
+            const response = await fetch(`/api/subscriptions/${currentProduct.id}`, {
+                method: 'DELETE'
+            });
+            
+            if (response.ok) {
+                isSubscribed = false;
+                subscribeBtn.textContent = '订阅到货通知';
+                subscribeBtn.className = 'btn btn-primary btn-large';
+                showToast('已取消订阅');
+            }
+        } else {
+            const response = await fetch('/api/subscriptions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ product_id: currentProduct.id })
+            });
+            
+            if (response.ok) {
+                isSubscribed = true;
+                subscribeBtn.textContent = '取消订阅';
+                subscribeBtn.className = 'btn btn-secondary btn-large';
+                showToast('订阅成功！到货后将通知您');
+            }
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function loadSubscriptions() {
+    if (!currentUser) {
+        showPage('shop');
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/subscriptions');
+        if (response.ok) {
+            const subscriptions = await response.json();
+            renderSubscriptions(subscriptions);
+        }
+    } catch (error) {
+        console.error('Load subscriptions error:', error);
+        showToast('加载订阅列表失败');
+    }
+}
+
+function renderSubscriptions(subscriptions) {
+    const container = document.getElementById('subscriptions-container');
+    
+    if (!subscriptions || subscriptions.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🔔</div>
+                <p>暂无到货订阅</p>
+                <button class="btn btn-primary" onclick="showPage('shop')">去逛逛</button>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = subscriptions.map(sub => `
+        <div class="subscription-card">
+            <img src="${sub.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${sub.product_name}" class="subscription-image">
+            <div class="subscription-info">
+                <h4 class="subscription-name" onclick="viewProduct(${sub.product_id})">${sub.product_name}</h4>
+                <p class="subscription-price">¥${sub.price.toFixed(2)}</p>
+                <p class="subscription-status">订阅时间: ${new Date(sub.created_at).toLocaleString('zh-CN')}</p>
+            </div>
+            <button class="btn btn-danger btn-small" onclick="cancelSubscription(${sub.product_id})">取消订阅</button>
+        </div>
+    `).join('');
+}
+
+async function cancelSubscription(productId) {
+    if (!confirm('确定要取消订阅吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/subscriptions/${productId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            showToast('已取消订阅');
+            loadSubscriptions();
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function loadStockAlertThreshold(productId) {
+    if (!currentUser || !currentUser.is_admin) return;
+    
+    try {
+        const response = await fetch(`/api/stock-alert/threshold/${productId}`);
+        if (response.ok) {
+            const data = await response.json();
+            document.getElementById('stock-alert-threshold').value = data.threshold;
+        }
+    } catch (error) {
+        console.error('Load threshold error:', error);
+        document.getElementById('stock-alert-threshold').value = 10;
+    }
+}
+
+async function saveStockAlertThreshold(productId, threshold) {
+    if (!currentUser || !currentUser.is_admin) return false;
+    
+    try {
+        const response = await fetch('/api/stock-alert/threshold', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                product_id: productId, 
+                threshold: parseInt(threshold) || 10 
+            })
+        });
+        
+        return response.ok;
+    } catch (error) {
+        console.error('Save threshold error:', error);
+        return false;
+    }
+}
+
+document.addEventListener('click', (e) => {
+    const notificationPanel = document.getElementById('notification-panel');
+    const notificationBtn = document.querySelector('.notification-btn');
+    
+    if (notificationPanel && notificationPanel.style.display === 'block') {
+        if (!notificationPanel.contains(e.target) && !notificationBtn.contains(e.target)) {
+            hideNotificationPanel();
+        }
+    }
+});
