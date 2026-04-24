@@ -290,7 +290,10 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
-        const totalPrice = product.price * quantity;
+        const vipInfo = await getUserBestVipDiscount(req.session.userId);
+        const originalPrice = product.price * quantity;
+        const discountRate = vipInfo.discount_rate || 1.0;
+        const totalPrice = originalPrice * discountRate;
 
         const result = await runQuery(`
             INSERT INTO orders (user_id, product_id, quantity, total_price, status)
@@ -301,7 +304,13 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
 
         res.json({ 
             success: true, 
-            order: order
+            order: order,
+            vip_discount: {
+                has_vip: vipInfo.hasVip,
+                original_price: originalPrice,
+                discount_rate: discountRate,
+                discounted_price: totalPrice
+            }
         });
     } catch (error) {
         res.status(500).json({ error: '创建订单失败' });
@@ -382,7 +391,11 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
-        const totalPrice = product.price * quantity;
+        const vipInfo = await getUserBestVipDiscount(req.session.userId);
+        const originalPrice = product.price * quantity;
+        const discountRate = vipInfo.discount_rate || 1.0;
+        const totalPrice = originalPrice * discountRate;
+
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
 
         if (user.balance < totalPrice) {
@@ -409,7 +422,13 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             res.json({ 
                 success: true, 
                 order_id: result.lastID,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                vip_discount: {
+                    has_vip: vipInfo.hasVip,
+                    original_price: originalPrice,
+                    discount_rate: discountRate,
+                    discounted_price: totalPrice
+                }
             });
         } catch (error) {
             await runQuery('ROLLBACK');
@@ -609,6 +628,370 @@ app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
     }
 });
 
+async function getUserBestVipDiscount(userId) {
+    const now = new Date().toISOString();
+    const activeCards = await allQuery(`
+        SELECT uv.*, vc.discount_rate 
+        FROM user_vip_cards uv
+        JOIN vip_cards vc ON uv.vip_card_id = vc.id
+        WHERE uv.user_id = ? 
+        AND uv.is_active = 1 
+        AND uv.end_time > ?
+        ORDER BY vc.discount_rate ASC
+    `, [userId, now]);
+
+    if (activeCards.length === 0) {
+        return { hasVip: false, discount_rate: 1.0, bestCard: null, allCards: [] };
+    }
+
+    const bestCard = activeCards[0];
+    
+    return { 
+        hasVip: true, 
+        discount_rate: bestCard.discount_rate,
+        bestCard: {
+            id: bestCard.id,
+            level: bestCard.level,
+            display_name: bestCard.display_name || (bestCard.level === 'gold' ? '金卡VIP' : bestCard.level === 'silver' ? '银卡VIP' : '铜卡VIP'),
+            start_time: bestCard.start_time,
+            end_time: bestCard.end_time,
+            discount_rate: bestCard.discount_rate
+        },
+        allCards: activeCards.map(c => ({
+            id: c.id,
+            level: c.level,
+            start_time: c.start_time,
+            end_time: c.end_time,
+            discount_rate: c.discount_rate
+        }))
+    };
+}
+
+app.get('/api/vip/cards', async (req, res) => {
+    try {
+        const cards = await allQuery(`
+            SELECT * FROM vip_cards 
+            WHERE is_active = 1 
+            ORDER BY discount_rate ASC
+        `);
+
+        let userVipInfo = null;
+        if (req.session && req.session.userId) {
+            userVipInfo = await getUserBestVipDiscount(req.session.userId);
+        }
+
+        res.json({
+            cards,
+            userVip: userVipInfo
+        });
+    } catch (error) {
+        console.error('Get VIP cards error:', error);
+        res.status(500).json({ error: '获取VIP卡列表失败' });
+    }
+});
+
+app.get('/api/vip/my-status', isAuthenticated, async (req, res) => {
+    try {
+        const vipInfo = await getUserBestVipDiscount(req.session.userId);
+        
+        const history = await allQuery(`
+            SELECT uv.*, vc.display_name, vc.monthly_price, vc.yearly_price
+            FROM user_vip_cards uv
+            JOIN vip_cards vc ON uv.vip_card_id = vc.id
+            WHERE uv.user_id = ?
+            ORDER BY uv.created_at DESC
+        `, [req.session.userId]);
+
+        res.json({
+            ...vipInfo,
+            history
+        });
+    } catch (error) {
+        console.error('Get VIP status error:', error);
+        res.status(500).json({ error: '获取VIP状态失败' });
+    }
+});
+
+function addMonths(date, months) {
+    const result = new Date(date);
+    result.setMonth(result.getMonth() + months);
+    return result;
+}
+
+function addYears(date, years) {
+    const result = new Date(date);
+    result.setFullYear(result.getFullYear() + years);
+    return result;
+}
+
+app.post('/api/vip/purchase', isAuthenticated, async (req, res) => {
+    const { vip_card_id, purchase_type } = req.body;
+
+    if (!vip_card_id || !purchase_type) {
+        return res.status(400).json({ error: '请选择VIP卡和购买类型' });
+    }
+
+    if (!['month', 'year'].includes(purchase_type)) {
+        return res.status(400).json({ error: '购买类型无效' });
+    }
+
+    try {
+        const vipCard = await getQuery('SELECT * FROM vip_cards WHERE id = ? AND is_active = 1', [vip_card_id]);
+        if (!vipCard) {
+            return res.status(404).json({ error: 'VIP卡不存在或已下架' });
+        }
+
+        let originalPrice, paidPrice;
+        const durationMonths = purchase_type === 'year' ? 12 : 1;
+
+        if (purchase_type === 'year') {
+            originalPrice = vipCard.monthly_price * 12;
+            paidPrice = vipCard.yearly_price;
+        } else {
+            originalPrice = vipCard.monthly_price;
+            paidPrice = vipCard.monthly_price;
+        }
+
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
+        if (user.balance < paidPrice) {
+            return res.status(400).json({ 
+                error: '余额不足',
+                required: paidPrice,
+                current: user.balance
+            });
+        }
+
+        const now = new Date();
+        const existingSameLevelCard = await getQuery(`
+            SELECT * FROM user_vip_cards 
+            WHERE user_id = ? AND level = ? AND is_active = 1 AND end_time > ?
+            ORDER BY end_time DESC
+            LIMIT 1
+        `, [req.session.userId, vipCard.level, now.toISOString()]);
+
+        let startTime, endTime;
+        
+        if (existingSameLevelCard) {
+            startTime = new Date(existingSameLevelCard.end_time);
+            if (purchase_type === 'year') {
+                endTime = addYears(startTime, 1);
+            } else {
+                endTime = addMonths(startTime, 1);
+            }
+        } else {
+            startTime = now;
+            if (purchase_type === 'year') {
+                endTime = addYears(now, 1);
+            } else {
+                endTime = addMonths(now, 1);
+            }
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [paidPrice, req.session.userId]);
+
+            await runQuery(`
+                INSERT INTO user_vip_cards 
+                (user_id, vip_card_id, level, start_time, end_time, purchase_type, original_price, paid_price, is_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+            `, [
+                req.session.userId, 
+                vipCard.id, 
+                vipCard.level,
+                startTime.toISOString(),
+                endTime.toISOString(),
+                purchase_type,
+                originalPrice,
+                paidPrice
+            ]);
+
+            await runQuery('COMMIT');
+
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedVipInfo = await getUserBestVipDiscount(req.session.userId);
+
+            res.json({
+                success: true,
+                message: existingSameLevelCard ? '续费成功' : '购买成功',
+                new_balance: updatedUser.balance,
+                vipInfo: updatedVipInfo,
+                purchasedCard: {
+                    level: vipCard.level,
+                    display_name: vipCard.display_name,
+                    duration_months: durationMonths,
+                    original_price: originalPrice,
+                    paid_price: paidPrice,
+                    start_time: startTime.toISOString(),
+                    end_time: endTime.toISOString()
+                }
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Purchase VIP card error:', error);
+        res.status(500).json({ error: error.message || '购买VIP卡失败' });
+    }
+});
+
+app.get('/api/admin/vip/cards', isAdmin, async (req, res) => {
+    try {
+        const cards = await allQuery('SELECT * FROM vip_cards ORDER BY discount_rate ASC');
+        
+        const stats = {};
+        const now = new Date().toISOString();
+        
+        for (const card of cards) {
+            const activeCount = await getQuery(`
+                SELECT COUNT(*) as count FROM user_vip_cards 
+                WHERE vip_card_id = ? AND is_active = 1 AND end_time > ?
+            `, [card.id, now]);
+            stats[card.id] = activeCount.count;
+        }
+
+        res.json({
+            cards,
+            activeStats: stats
+        });
+    } catch (error) {
+        console.error('Get admin VIP cards error:', error);
+        res.status(500).json({ error: '获取VIP卡管理列表失败' });
+    }
+});
+
+app.get('/api/admin/vip/cards/:id', isAdmin, async (req, res) => {
+    try {
+        const card = await getQuery('SELECT * FROM vip_cards WHERE id = ?', [req.params.id]);
+        if (!card) {
+            return res.status(404).json({ error: 'VIP卡不存在' });
+        }
+        res.json(card);
+    } catch (error) {
+        console.error('Get VIP card detail error:', error);
+        res.status(500).json({ error: '获取VIP卡详情失败' });
+    }
+});
+
+app.post('/api/admin/vip/cards', isAdmin, async (req, res) => {
+    const { level, display_name, description, monthly_price, yearly_price, discount_rate, yearly_discount_rate } = req.body;
+
+    if (!level || !display_name || monthly_price === undefined || discount_rate === undefined) {
+        return res.status(400).json({ error: '缺少必要参数' });
+    }
+
+    try {
+        const existing = await getQuery('SELECT * FROM vip_cards WHERE level = ?', [level]);
+        if (existing) {
+            return res.status(400).json({ error: '该等级VIP卡已存在' });
+        }
+
+        const calcYearlyPrice = yearly_price !== undefined ? yearly_price : (monthly_price * 12 * (yearly_discount_rate || 0.9));
+
+        const result = await runQuery(`
+            INSERT INTO vip_cards 
+            (level, display_name, description, monthly_price, yearly_price, discount_rate, yearly_discount_rate, is_active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        `, [
+            level,
+            display_name,
+            description || '',
+            parseFloat(monthly_price),
+            parseFloat(calcYearlyPrice),
+            parseFloat(discount_rate),
+            parseFloat(yearly_discount_rate || 0.9)
+        ]);
+
+        res.json({ success: true, vip_card_id: result.lastID });
+    } catch (error) {
+        console.error('Add VIP card error:', error);
+        res.status(500).json({ error: '添加VIP卡失败' });
+    }
+});
+
+app.put('/api/admin/vip/cards/:id', isAdmin, async (req, res) => {
+    const { display_name, description, monthly_price, yearly_price, discount_rate, yearly_discount_rate, is_active } = req.body;
+    const cardId = req.params.id;
+
+    try {
+        const existingCard = await getQuery('SELECT * FROM vip_cards WHERE id = ?', [cardId]);
+        if (!existingCard) {
+            return res.status(404).json({ error: 'VIP卡不存在' });
+        }
+
+        const updateFields = [];
+        const updateValues = [];
+
+        if (display_name !== undefined) {
+            updateFields.push('display_name = ?');
+            updateValues.push(display_name);
+        }
+        if (description !== undefined) {
+            updateFields.push('description = ?');
+            updateValues.push(description);
+        }
+        if (monthly_price !== undefined) {
+            updateFields.push('monthly_price = ?');
+            updateValues.push(parseFloat(monthly_price));
+        }
+        if (yearly_price !== undefined) {
+            updateFields.push('yearly_price = ?');
+            updateValues.push(parseFloat(yearly_price));
+        }
+        if (discount_rate !== undefined) {
+            updateFields.push('discount_rate = ?');
+            updateValues.push(parseFloat(discount_rate));
+        }
+        if (yearly_discount_rate !== undefined) {
+            updateFields.push('yearly_discount_rate = ?');
+            updateValues.push(parseFloat(yearly_discount_rate));
+        }
+        if (is_active !== undefined) {
+            updateFields.push('is_active = ?');
+            updateValues.push(is_active ? 1 : 0);
+        }
+        
+        updateFields.push('updated_at = CURRENT_TIMESTAMP');
+        updateValues.push(cardId);
+
+        await runQuery(`
+            UPDATE vip_cards 
+            SET ${updateFields.join(', ')}
+            WHERE id = ?
+        `, updateValues);
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update VIP card error:', error);
+        res.status(500).json({ error: '更新VIP卡失败' });
+    }
+});
+
+app.put('/api/admin/vip/cards/:id/toggle', isAdmin, async (req, res) => {
+    const cardId = req.params.id;
+
+    try {
+        const card = await getQuery('SELECT * FROM vip_cards WHERE id = ?', [cardId]);
+        if (!card) {
+            return res.status(404).json({ error: 'VIP卡不存在' });
+        }
+
+        const newStatus = card.is_active ? 0 : 1;
+        await runQuery('UPDATE vip_cards SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [newStatus, cardId]);
+
+        res.json({ 
+            success: true, 
+            is_active: newStatus === 1,
+            message: newStatus === 1 ? '已启用' : '已禁用'
+        });
+    } catch (error) {
+        console.error('Toggle VIP card error:', error);
+        res.status(500).json({ error: '操作失败' });
+    }
+});
+
 app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     const { item_ids } = req.body;
 
@@ -644,21 +1027,27 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
-        let totalPrice = 0;
+        const vipInfo = await getUserBestVipDiscount(req.session.userId);
+        const discountRate = vipInfo.discount_rate || 1.0;
+
+        let originalTotalPrice = 0;
         const orderDetails = [];
 
         for (const item of cartItems) {
-            const itemTotal = item.price * item.quantity;
-            totalPrice += itemTotal;
+            const itemOriginal = item.price * item.quantity;
+            originalTotalPrice += itemOriginal;
             orderDetails.push({
                 product_id: item.product_id,
                 product_name: item.name,
                 product_image: item.image,
                 product_price: item.price,
                 quantity: item.quantity,
-                total_price: itemTotal
+                original_total: itemOriginal,
+                discounted_total: itemOriginal * discountRate
             });
         }
+
+        const totalPrice = originalTotalPrice * discountRate;
 
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
         if (user.balance < totalPrice) {
@@ -674,7 +1063,7 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
         try {
             const orderIds = [];
             for (const item of cartItems) {
-                const itemTotal = item.price * item.quantity;
+                const itemTotal = (item.price * item.quantity) * discountRate;
                 const result = await runQuery(`
                     INSERT INTO orders (user_id, product_id, quantity, total_price, status)
                     VALUES (?, ?, ?, ?, 'paid')
@@ -695,9 +1084,17 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             res.json({ 
                 success: true, 
                 order_ids: orderIds,
+                original_total_price: originalTotalPrice,
                 total_price: totalPrice,
                 new_balance: updatedUser.balance,
-                details: orderDetails
+                details: orderDetails,
+                vip_discount: {
+                    has_vip: vipInfo.hasVip,
+                    original_price: originalTotalPrice,
+                    discount_rate: discountRate,
+                    discounted_price: totalPrice,
+                    saved: originalTotalPrice - totalPrice
+                }
             });
         } catch (error) {
             await runQuery('ROLLBACK');
