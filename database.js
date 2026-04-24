@@ -85,6 +85,88 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS vip_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      level TEXT UNIQUE NOT NULL,
+      display_name TEXT NOT NULL,
+      description TEXT,
+      monthly_price REAL NOT NULL DEFAULT 0,
+      yearly_price REAL NOT NULL DEFAULT 0,
+      discount_rate REAL NOT NULL DEFAULT 1.0,
+      yearly_discount_rate REAL NOT NULL DEFAULT 0.9,
+      is_active INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS user_vip_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      vip_card_id INTEGER NOT NULL,
+      level TEXT NOT NULL,
+      start_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      end_time DATETIME NOT NULL,
+      is_active INTEGER DEFAULT 1,
+      purchase_type TEXT NOT NULL DEFAULT 'month',
+      original_price REAL NOT NULL DEFAULT 0,
+      paid_price REAL NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (vip_card_id) REFERENCES vip_cards(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE INDEX IF NOT EXISTS idx_user_vip_active ON user_vip_cards(user_id, is_active)
+  `);
+
+  await runQuery(`
+    CREATE INDEX IF NOT EXISTS idx_user_vip_end ON user_vip_cards(user_id, end_time)
+  `);
+
+  const vipCards = await allQuery('SELECT * FROM vip_cards');
+  if (vipCards.length === 0) {
+    const defaultCards = [
+      {
+        level: 'gold',
+        display_name: '金卡VIP',
+        description: '尊贵金卡会员，享受8折购物优惠',
+        monthly_price: 99,
+        yearly_price: 1069.2,
+        discount_rate: 0.8,
+        yearly_discount_rate: 0.9
+      },
+      {
+        level: 'silver',
+        display_name: '银卡VIP',
+        description: '优享银卡会员，享受9折购物优惠',
+        monthly_price: 49,
+        yearly_price: 529.2,
+        discount_rate: 0.9,
+        yearly_discount_rate: 0.9
+      },
+      {
+        level: 'bronze',
+        display_name: '铜卡VIP',
+        description: '基础铜卡会员，享受95折购物优惠',
+        monthly_price: 19,
+        yearly_price: 205.2,
+        discount_rate: 0.95,
+        yearly_discount_rate: 0.9
+      }
+    ];
+
+    for (const card of defaultCards) {
+      await runQuery(`
+        INSERT INTO vip_cards (level, display_name, description, monthly_price, yearly_price, discount_rate, yearly_discount_rate, is_active)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+      `, [card.level, card.display_name, card.description, card.monthly_price, card.yearly_price, card.discount_rate, card.yearly_discount_rate]);
+    }
+  }
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);

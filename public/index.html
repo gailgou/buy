@@ -26,7 +26,9 @@
                     <span class="user-info">
                         <span id="username-display"></span>
                         <span class="balance-badge">余额: ¥<span id="balance-display">0.00</span></span>
+                        <span id="vip-badge" class="vip-badge" style="display: none;"></span>
                     </span>
+                    <button class="nav-btn vip-nav-btn" onclick="showPage('vip')">VIP中心</button>
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
@@ -86,10 +88,39 @@
 
         <div id="admin-page" class="page" style="display: none;">
             <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('vip')">VIP卡管理</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            <div id="admin-products-section" class="admin-section">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            <div id="admin-vip-section" class="admin-section" style="display: none;">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-vip-card')">添加VIP卡</button>
+                </div>
+                <div id="admin-vip-grid" class="vip-admin-grid"></div>
+            </div>
+        </div>
+
+        <div id="vip-page" class="page" style="display: none;">
+            <h2 class="page-title">VIP会员中心</h2>
+            <div id="my-vip-status" class="vip-status-section" style="display: none;">
+                <h3>我的VIP状态</h3>
+                <div id="current-vip-card" class="current-vip-card"></div>
+            </div>
+            <div class="vip-cards-section">
+                <h3>可购买的VIP卡</h3>
+                <p class="vip-note">💡 按年购买享受9折优惠！</p>
+                <div id="vip-cards-grid" class="vip-cards-grid"></div>
+            </div>
+            <div id="vip-history-section" class="vip-history-section" style="display: none;">
+                <h3>购买记录</h3>
+                <div id="vip-history-list" class="vip-history-list"></div>
+            </div>
         </div>
     </div>
 
@@ -204,8 +235,16 @@
             <h3>确认订单</h3>
             <div id="cart-checkout-items" class="checkout-items"></div>
             <div class="checkout-summary">
+                <div class="summary-row">
+                    <span>商品原价</span>
+                    <span>¥<span id="cart-checkout-original-price">0.00</span></span>
+                </div>
+                <div id="cart-checkout-vip-discount-row" class="summary-row vip-discount-row" style="display: none;">
+                    <span>VIP优惠</span>
+                    <span style="color: #27ae60;">-¥<span id="cart-checkout-vip-saved">0.00</span> (<span id="cart-checkout-vip-rate">9折</span>)</span>
+                </div>
                 <div class="summary-row total-row">
-                    <span>商品总价</span>
+                    <span>应付金额</span>
                     <span>¥<span id="cart-checkout-total">0.00</span></span>
                 </div>
                 <div class="summary-row">
@@ -240,7 +279,15 @@
                 </div>
                 <div class="checkout-summary">
                     <div class="summary-row">
-                        <span>商品总价</span>
+                        <span>商品原价</span>
+                        <span>¥<span id="checkout-original-price">0.00</span></span>
+                    </div>
+                    <div id="checkout-vip-discount-row" class="summary-row vip-discount-row" style="display: none;">
+                        <span>VIP优惠</span>
+                        <span style="color: #27ae60;">-¥<span id="checkout-vip-saved">0.00</span> (<span id="checkout-vip-rate">9折</span>)</span>
+                    </div>
+                    <div class="summary-row total-row">
+                        <span>应付金额</span>
                         <span>¥<span id="checkout-total">0.00</span></span>
                     </div>
                     <div class="summary-row">
@@ -303,6 +350,94 @@
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="vip-purchase-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('vip-purchase')">&times;</span>
+            <h3 id="vip-purchase-title">购买VIP卡</h3>
+            <div id="vip-purchase-details" class="vip-purchase-details"></div>
+            <div class="vip-purchase-type">
+                <label class="purchase-type-option" onclick="selectVipPurchaseType('month')">
+                    <input type="radio" name="vip-purchase-type" id="vip-type-month" value="month" checked>
+                    <span class="type-label">按月购买</span>
+                    <span class="type-price" id="vip-month-price">¥0.00/月</span>
+                </label>
+                <label class="purchase-type-option" onclick="selectVipPurchaseType('year')">
+                    <input type="radio" name="vip-purchase-type" id="vip-type-year" value="year">
+                    <span class="type-label">按年购买</span>
+                    <span class="type-price" id="vip-year-price">¥0.00/年 (9折优惠)</span>
+                </label>
+            </div>
+            <div class="checkout-summary">
+                <div class="summary-row">
+                    <span>当前余额</span>
+                    <span>¥<span id="vip-purchase-balance">0.00</span></span>
+                </div>
+                <div class="summary-row total-row">
+                    <span>应付金额</span>
+                    <span style="color: #e74c3c; font-size: 18px; font-weight: bold;">¥<span id="vip-purchase-total">0.00</span></span>
+                </div>
+            </div>
+            <div id="vip-purchase-error" class="error-msg" style="display: none;"></div>
+            <div class="checkout-actions">
+                <button class="btn btn-secondary" onclick="hideModal('vip-purchase')">取消</button>
+                <button class="btn btn-primary" id="vip-purchase-btn" onclick="confirmVipPurchase()">确认购买</button>
+                <button class="btn btn-secondary" id="vip-recharge-btn" style="display: none;" onclick="hideModal('vip-purchase'); showModal('recharge')">去充值</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="add-vip-card-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-vip-card')">&times;</span>
+            <h3 id="add-vip-title">添加VIP卡</h3>
+            <form id="add-vip-form" class="form">
+                <input type="hidden" id="edit-vip-id">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>等级标识 *</label>
+                        <input type="text" id="vip-level" required placeholder="如: gold, silver, bronze">
+                    </div>
+                    <div class="form-group">
+                        <label>显示名称 *</label>
+                        <input type="text" id="vip-display-name" required placeholder="如: 金卡VIP">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>描述</label>
+                    <textarea id="vip-description" rows="2" placeholder="会员权益描述"></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>月费 (¥) *</label>
+                        <input type="number" id="vip-monthly-price" min="0" step="0.01" required>
+                    </div>
+                    <div class="form-group">
+                        <label>年费 (¥) *</label>
+                        <input type="number" id="vip-yearly-price" min="0" step="0.01" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>购物折扣率 *</label>
+                        <input type="number" id="vip-discount-rate" min="0" max="1" step="0.01" required placeholder="0.8表示8折">
+                    </div>
+                    <div class="form-group">
+                        <label>年费优惠率</label>
+                        <input type="number" id="vip-yearly-discount" min="0" max="1" step="0.01" value="0.9" placeholder="默认0.9即9折">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="vip-is-active" checked>
+                        <span>启用此卡</span>
+                    </label>
+                </div>
+                <div id="vip-card-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存</button>
             </form>
         </div>
     </div>
