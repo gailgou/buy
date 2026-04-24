@@ -434,9 +434,9 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, product_id]);
             
             const result = await runQuery(`
-                INSERT INTO orders (user_id, product_id, quantity, total_price, original_price, status)
-                VALUES (?, ?, ?, ?, ?, 'paid')
-            `, [userId, product_id, quantity, finalPrice, originalPrice]);
+                INSERT INTO orders (user_id, product_id, quantity, total_price, original_price, discount_record_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'paid')
+            `, [userId, product_id, quantity, finalPrice, originalPrice, bestDiscount ? bestDiscount.id : null]);
             
             if (bestDiscount) {
                 await markDiscountAsUsed(bestDiscount.id);
@@ -931,6 +931,20 @@ app.post('/api/lucky-draw/admin/options', isAdmin, async (req, res) => {
             return res.status(400).json({ error: '选项名称不能为空' });
         }
         
+        const newProbability = parseInt(probability) || 10;
+        if (newProbability < 0 || newProbability > 100) {
+            return res.status(400).json({ error: '概率值必须在0-100之间' });
+        }
+        
+        const existingOptions = await allQuery('SELECT probability FROM lucky_draw_options');
+        const currentTotal = existingOptions.reduce((sum, opt) => sum + opt.probability, 0);
+        
+        if (currentTotal + newProbability > 100) {
+            return res.status(400).json({ 
+                error: `概率总和不能超过100%。当前总概率: ${currentTotal}%, 新增后: ${currentTotal + newProbability}%` 
+            });
+        }
+        
         const result = await runQuery(`
             INSERT INTO lucky_draw_options (name, discount_type, discount_value, probability, is_lose, sort_order)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -938,7 +952,7 @@ app.post('/api/lucky-draw/admin/options', isAdmin, async (req, res) => {
             name,
             discount_type || 'percentage',
             parseFloat(discount_value) || 0,
-            parseInt(probability) || 10,
+            newProbability,
             is_lose ? 1 : 0,
             parseInt(sort_order) || 0
         ]);
@@ -960,6 +974,22 @@ app.put('/api/lucky-draw/admin/options/:id', isAdmin, async (req, res) => {
             return res.status(404).json({ error: '选项不存在' });
         }
         
+        const newProbability = probability !== undefined ? parseInt(probability) : existing.probability;
+        if (newProbability < 0 || newProbability > 100) {
+            return res.status(400).json({ error: '概率值必须在0-100之间' });
+        }
+        
+        if (probability !== undefined && newProbability !== existing.probability) {
+            const otherOptions = await allQuery('SELECT probability FROM lucky_draw_options WHERE id != ?', [optionId]);
+            const currentTotal = otherOptions.reduce((sum, opt) => sum + opt.probability, 0);
+            
+            if (currentTotal + newProbability > 100) {
+                return res.status(400).json({ 
+                    error: `概率总和不能超过100%。其他选项总概率: ${currentTotal}%, 更新后: ${currentTotal + newProbability}%` 
+                });
+            }
+        }
+        
         await runQuery(`
             UPDATE lucky_draw_options 
             SET name = ?, discount_type = ?, discount_value = ?, probability = ?, is_lose = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
@@ -968,7 +998,7 @@ app.put('/api/lucky-draw/admin/options/:id', isAdmin, async (req, res) => {
             name || existing.name,
             discount_type || existing.discount_type,
             discount_value !== undefined ? parseFloat(discount_value) : existing.discount_value,
-            probability !== undefined ? parseInt(probability) : existing.probability,
+            newProbability,
             is_lose !== undefined ? (is_lose ? 1 : 0) : existing.is_lose,
             sort_order !== undefined ? parseInt(sort_order) : existing.sort_order,
             optionId
@@ -1021,13 +1051,14 @@ app.post('/api/lucky-draw/spin', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '抽奖概率配置错误' });
         }
         
-        let random = Math.random() * totalProbability;
+        let random = Math.random() * 100;
         let selectedOption = null;
         let index = 0;
+        let cumulative = 0;
         
         for (let i = 0; i < options.length; i++) {
-            random -= options[i].probability;
-            if (random <= 0) {
+            cumulative += options[i].probability;
+            if (random < cumulative) {
                 selectedOption = options[i];
                 index = i;
                 break;
@@ -1035,8 +1066,14 @@ app.post('/api/lucky-draw/spin', isAuthenticated, async (req, res) => {
         }
         
         if (!selectedOption) {
-            selectedOption = options[options.length - 1];
-            index = options.length - 1;
+            const loseOptions = options.filter(o => o.is_lose === 1);
+            if (loseOptions.length > 0) {
+                selectedOption = loseOptions[loseOptions.length - 1];
+                index = options.indexOf(selectedOption);
+            } else {
+                selectedOption = options[options.length - 1];
+                index = options.length - 1;
+            }
         }
         
         await runQuery('BEGIN TRANSACTION');

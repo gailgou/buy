@@ -402,16 +402,48 @@ function showCheckoutModal() {
     document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
     
+    const discountRow = document.getElementById('discount-row');
+    const discountInfo = document.getElementById('discount-info');
+    const discountAmount = document.getElementById('discount-amount');
+    
+    let bestDiscount = null;
+    let finalPrice = pendingOrder.total_price;
+    
+    if (currentLotteryConfig && currentLotteryConfig.user_info && currentLotteryConfig.user_info.unused_prizes) {
+        const unusedPrizes = currentLotteryConfig.user_info.unused_prizes;
+        if (unusedPrizes.length > 0) {
+            bestDiscount = unusedPrizes[0];
+            const discountValue = bestDiscount.discount_value;
+            const discountType = bestDiscount.discount_type;
+            
+            if (discountType === 'percentage') {
+                finalPrice = pendingOrder.total_price * (1 - discountValue / 100);
+                discountInfo.textContent = `使用优惠券: ${bestDiscount.prize_name} (${discountValue}%折扣)`;
+                discountAmount.textContent = `-${(pendingOrder.total_price - finalPrice).toFixed(2)}`;
+            } else if (discountType === 'fixed') {
+                finalPrice = Math.max(0, pendingOrder.total_price - discountValue);
+                discountInfo.textContent = `使用优惠券: ${bestDiscount.prize_name} (减${discountValue}元)`;
+                discountAmount.textContent = `-${discountValue.toFixed(2)}`;
+            }
+            
+            if (discountRow) discountRow.style.display = 'flex';
+        } else {
+            if (discountRow) discountRow.style.display = 'none';
+        }
+    } else {
+        if (discountRow) discountRow.style.display = 'none';
+    }
+    
     const balanceRow = document.getElementById('balance-row');
     const payBtn = document.getElementById('pay-btn');
     const rechargeBtn = document.getElementById('recharge-btn');
     
-    if (currentUser.balance >= pendingOrder.total_price) {
+    if (currentUser.balance >= finalPrice) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
+        const diff = finalPrice - currentUser.balance;
         document.getElementById('checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -1261,7 +1293,8 @@ function drawWheel() {
     const ctx = canvas.getContext('2d');
     const centerX = canvas.width / 2;
     const centerY = canvas.height / 2;
-    const radius = 140;
+    const radius = 150;
+    const innerRadius = 40;
     
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     
@@ -1307,7 +1340,7 @@ function drawWheel() {
         ctx.stroke();
         
         const textAngle = startAngle + sliceAngle / 2;
-        const textRadius = radius - 30;
+        const textRadius = radius - 35;
         const textX = centerX + Math.cos(textAngle) * textRadius;
         const textY = centerY + Math.sin(textAngle) * textRadius;
         
@@ -1329,8 +1362,14 @@ function drawWheel() {
     
     ctx.fillStyle = '#fff';
     ctx.beginPath();
-    ctx.arc(centerX, centerY, 40, 0, Math.PI * 2);
+    ctx.arc(centerX, centerY, innerRadius, 0, Math.PI * 2);
     ctx.fill();
+    
+    ctx.strokeStyle = '#e0e0e0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, innerRadius, 0, Math.PI * 2);
+    ctx.stroke();
 }
 
 function updateSpinButton() {
