@@ -9,6 +9,7 @@ let currentCartTab = 'inStock';
 let currentMessageTab = 'all';
 let isSubscribed = false;
 let unreadCount = 0;
+let messagePollingInterval = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -44,6 +45,7 @@ function setGuestMode() {
     document.getElementById('logged-in-menu').style.display = 'none';
     document.getElementById('guest-notice').style.display = 'block';
     hideNotificationPanel();
+    stopMessagePolling();
 }
 
 function setLoggedInUser(user) {
@@ -61,6 +63,25 @@ function setLoggedInUser(user) {
     }
 
     loadUnreadCount();
+    startMessagePolling();
+}
+
+function startMessagePolling() {
+    if (messagePollingInterval) {
+        clearInterval(messagePollingInterval);
+    }
+    messagePollingInterval = setInterval(async () => {
+        if (currentUser) {
+            await loadUnreadCount();
+        }
+    }, 5000);
+}
+
+function stopMessagePolling() {
+    if (messagePollingInterval) {
+        clearInterval(messagePollingInterval);
+        messagePollingInterval = null;
+    }
 }
 
 function showPage(page) {
@@ -1210,8 +1231,16 @@ async function loadUnreadCount() {
         const response = await fetch('/api/messages/unread-count');
         if (response.ok) {
             const data = await response.json();
+            const oldUnreadCount = unreadCount;
             unreadCount = data.count;
             updateNotificationBadge();
+            
+            if (unreadCount > oldUnreadCount) {
+                const newMessageCount = unreadCount - oldUnreadCount;
+                if (oldUnreadCount >= 0) {
+                    showToast(`您有 ${newMessageCount} 条新消息`);
+                }
+            }
         }
     } catch (error) {
         console.error('Load unread count error:', error);
@@ -1319,7 +1348,8 @@ async function handleNotificationClick(messageId, isUnread) {
             console.error('Mark as read error:', error);
         }
     }
-    loadNotificationPanel();
+    hideNotificationPanel();
+    showPage('messages');
 }
 
 async function markAllAsRead() {
