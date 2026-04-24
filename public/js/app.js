@@ -38,6 +38,18 @@ async function checkAuth() {
     }
 }
 
+async function refreshUserInfo() {
+    try {
+        const response = await fetch('/api/user');
+        if (response.ok) {
+            const user = await response.json();
+            setLoggedInUser(user);
+        }
+    } catch (error) {
+        console.error('Refresh user info error:', error);
+    }
+}
+
 function setGuestMode() {
     currentUser = null;
     document.getElementById('user-menu').style.display = 'flex';
@@ -564,14 +576,13 @@ async function payOrder() {
         
         if (response.ok) {
             hideModal('checkout');
-            currentUser.balance = data.new_balance;
-            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             
             let successMsg = `付款成功！订单号: ${data.order_id}`;
             if (data.coupon_used) {
                 successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
             }
             
+            await refreshUserInfo();
             loadProducts();
             loadOrders();
             pendingOrder = null;
@@ -1211,14 +1222,13 @@ async function payCartCheckout() {
 
         if (response.ok) {
             hideModal('cart-checkout');
-            currentUser.balance = data.new_balance;
-            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             
             let successMsg = `付款成功！订单号: ${data.order_ids.join(', ')}`;
             if (data.coupon_used) {
                 successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
             }
             
+            await refreshUserInfo();
             selectedCartItems.clear();
             selectedCoupon = null;
             await loadCart();

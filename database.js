@@ -65,11 +65,23 @@ async function initDatabase() {
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
       status TEXT DEFAULT 'unpaid',
+      coupon_id INTEGER,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
-      FOREIGN KEY (product_id) REFERENCES products(id)
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (coupon_id) REFERENCES coupons(id)
     )
   `);
+
+  try {
+    await runQuery('ALTER TABLE orders ADD COLUMN coupon_id INTEGER');
+  } catch (e) {
+  }
+
+  try {
+    await runQuery('ALTER TABLE users ADD COLUMN growth_value REAL DEFAULT 0');
+  } catch (e) {
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (
