@@ -40,6 +40,7 @@ async function initDatabase() {
       password TEXT NOT NULL,
       balance REAL DEFAULT 0,
       is_admin INTEGER DEFAULT 0,
+      growth_value REAL DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
@@ -82,6 +83,46 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id),
       UNIQUE(user_id, product_id),
       UNIQUE(session_id, product_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS user_levels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      level_name TEXT NOT NULL,
+      min_growth REAL NOT NULL,
+      max_growth REAL,
+      coupon_amount REAL NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS coupons (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      level_id INTEGER,
+      amount REAL NOT NULL,
+      is_used INTEGER DEFAULT 0,
+      used_at DATETIME,
+      order_id INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (level_id) REFERENCES user_levels(id),
+      FOREIGN KEY (order_id) REFERENCES orders(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS user_level_rewards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      level_id INTEGER NOT NULL,
+      claimed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (level_id) REFERENCES user_levels(id),
+      UNIQUE(user_id, level_id)
     )
   `);
 
@@ -146,6 +187,23 @@ async function initDatabase() {
         INSERT INTO products (name, image, stock, price, description)
         VALUES (?, ?, ?, ?, ?)
       `, [p.name, p.image, p.stock, p.price, p.description]);
+    }
+  }
+
+  const sampleLevels = await getQuery('SELECT COUNT(*) as count FROM user_levels');
+  if (sampleLevels.count === 0) {
+    const levels = [
+      { level_name: '普通会员', min_growth: 0, max_growth: 999, coupon_amount: 10, sort_order: 1 },
+      { level_name: '银卡会员', min_growth: 1000, max_growth: 4999, coupon_amount: 30, sort_order: 2 },
+      { level_name: '金卡会员', min_growth: 5000, max_growth: 9999, coupon_amount: 80, sort_order: 3 },
+      { level_name: '钻石会员', min_growth: 10000, max_growth: null, coupon_amount: 200, sort_order: 4 }
+    ];
+
+    for (const l of levels) {
+      await runQuery(`
+        INSERT INTO user_levels (level_name, min_growth, max_growth, coupon_amount, sort_order)
+        VALUES (?, ?, ?, ?, ?)
+      `, [l.level_name, l.min_growth, l.max_growth, l.coupon_amount, l.sort_order]);
     }
   }
 }

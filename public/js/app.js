@@ -6,6 +6,8 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let selectedCoupon = null;
+let availableCoupons = [];
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -19,6 +21,7 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('add-level-form').addEventListener('submit', handleAddLevel);
 }
 
 async function checkAuth() {
@@ -50,6 +53,13 @@ function setLoggedInUser(user) {
     document.getElementById('username-display').textContent = user.username;
     document.getElementById('balance-display').textContent = user.balance.toFixed(2);
     
+    if (user.current_level) {
+        document.getElementById('level-display').textContent = user.current_level.level_name;
+        document.getElementById('level-display').style.display = 'inline-block';
+    } else {
+        document.getElementById('level-display').style.display = 'none';
+    }
+    
     if (user.is_admin) {
         document.getElementById('admin-btn').style.display = 'inline-block';
     } else {
@@ -65,8 +75,12 @@ function showPage(page) {
         loadProducts();
     } else if (page === 'orders') {
         loadOrders();
+    } else if (page === 'coupons') {
+        loadUserCoupons();
     } else if (page === 'admin') {
+        switchAdminTab('products');
         loadAdminProducts();
+        loadAdminLevels();
     }
 }
 
@@ -384,8 +398,139 @@ async function createOrder() {
     }
 }
 
-function showCheckoutModal() {
+async function loadAvailableCoupons() {
+    try {
+        const response = await fetch('/api/user/coupons');
+        if (response.ok) {
+            const coupons = await response.json();
+            availableCoupons = coupons.filter(c => c.is_used === 0);
+        }
+    } catch (error) {
+        console.error('Load coupons error:', error);
+        availableCoupons = [];
+    }
+}
+
+function renderCouponSelector(containerId, onSelect) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+
+    let html = '<div class="coupon-selector">';
+    html += '<label class="form-label">选择优惠券：</label>';
+    
+    html += `<div class="coupon-option ${!selectedCoupon ? 'selected' : ''}" onclick="selectCoupon(null, '${containerId}')">
+        <div class="coupon-option-text">不使用优惠券</div>
+    </div>`;
+    
+    if (availableCoupons.length > 0) {
+        availableCoupons.forEach(coupon => {
+            html += `<div class="coupon-option ${selectedCoupon && selectedCoupon.id === coupon.id ? 'selected' : ''}" onclick="selectCoupon(${coupon.id}, '${containerId}')">
+                <div class="coupon-option-amount">¥${coupon.amount}</div>
+                <div class="coupon-option-desc">${coupon.level_name || '无门槛优惠券'}</div>
+            </div>`;
+        });
+    }
+    
+    html += '</div>';
+    container.innerHTML = html;
+}
+
+function selectCoupon(couponId, containerId) {
+    if (couponId === null) {
+        selectedCoupon = null;
+    } else {
+        selectedCoupon = availableCoupons.find(c => c.id === couponId) || null;
+    }
+    
+    const couponOptions = document.querySelectorAll(`#${containerId} .coupon-option`);
+    couponOptions.forEach(opt => {
+        opt.classList.remove('selected');
+    });
+    
+    if (couponId === null) {
+        couponOptions[0].classList.add('selected');
+    } else {
+        couponOptions.forEach((opt, index) => {
+            if (index > 0) {
+                const coupon = availableCoupons[index - 1];
+                if (coupon && coupon.id === couponId) {
+                    opt.classList.add('selected');
+                }
+            }
+        });
+    }
+    
+    updateCheckoutSummary();
+}
+
+function updateCheckoutSummary() {
+    const totalPrice = pendingOrder ? pendingOrder.total_price : (pendingCartCheckout ? pendingCartCheckout.totalPrice : 0);
+    const couponDiscount = selectedCoupon ? selectedCoupon.amount : 0;
+    const actualPay = Math.max(0, totalPrice - couponDiscount);
+    
+    const checkoutTotal = document.getElementById('checkout-total');
+    const cartCheckoutTotal = document.getElementById('cart-checkout-total');
+    const balanceRow = document.getElementById('balance-row');
+    const cartBalanceRow = document.getElementById('cart-balance-row');
+    const payBtn = document.getElementById('pay-btn');
+    const cartPayBtn = document.getElementById('cart-pay-btn');
+    const rechargeBtn = document.getElementById('recharge-btn');
+    const cartRechargeBtn = document.getElementById('cart-recharge-btn');
+    
+    if (checkoutTotal && pendingOrder) {
+        if (selectedCoupon) {
+            checkoutTotal.innerHTML = `
+                <span style="text-decoration: line-through; color: #999; font-size: 14px;">¥${pendingOrder.total_price.toFixed(2)}</span>
+                <span style="color: #e74c3c; margin-left: 10px;">¥${actualPay.toFixed(2)}</span>
+                <span style="color: #27ae60; font-size: 12px; margin-left: 10px;">(已减 ¥${couponDiscount})</span>
+            `;
+        } else {
+            checkoutTotal.textContent = pendingOrder.total_price.toFixed(2);
+        }
+        
+        if (currentUser.balance >= actualPay) {
+            balanceRow.style.display = 'none';
+            payBtn.style.display = 'inline-block';
+            rechargeBtn.style.display = 'none';
+        } else {
+            const diff = actualPay - currentUser.balance;
+            document.getElementById('checkout-diff').textContent = diff.toFixed(2);
+            balanceRow.style.display = 'flex';
+            payBtn.style.display = 'none';
+            rechargeBtn.style.display = 'inline-block';
+        }
+    }
+    
+    if (cartCheckoutTotal && pendingCartCheckout) {
+        if (selectedCoupon) {
+            cartCheckoutTotal.innerHTML = `
+                <span style="text-decoration: line-through; color: #999; font-size: 14px;">¥${pendingCartCheckout.totalPrice.toFixed(2)}</span>
+                <span style="color: #e74c3c; margin-left: 10px;">¥${actualPay.toFixed(2)}</span>
+                <span style="color: #27ae60; font-size: 12px; margin-left: 10px;">(已减 ¥${couponDiscount})</span>
+            `;
+        } else {
+            cartCheckoutTotal.textContent = pendingCartCheckout.totalPrice.toFixed(2);
+        }
+        
+        if (currentUser.balance >= actualPay) {
+            cartBalanceRow.style.display = 'none';
+            cartPayBtn.style.display = 'inline-block';
+            cartRechargeBtn.style.display = 'none';
+        } else {
+            const diff = actualPay - currentUser.balance;
+            document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
+            cartBalanceRow.style.display = 'flex';
+            cartPayBtn.style.display = 'none';
+            cartRechargeBtn.style.display = 'inline-block';
+        }
+    }
+}
+
+async function showCheckoutModal() {
     if (!pendingOrder) return;
+    
+    selectedCoupon = null;
+    await loadAvailableCoupons();
     
     document.getElementById('checkout-image').src = currentProduct.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>';
     document.getElementById('checkout-name').textContent = currentProduct.name;
@@ -394,21 +539,8 @@ function showCheckoutModal() {
     document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
     
-    const balanceRow = document.getElementById('balance-row');
-    const payBtn = document.getElementById('pay-btn');
-    const rechargeBtn = document.getElementById('recharge-btn');
-    
-    if (currentUser.balance >= pendingOrder.total_price) {
-        balanceRow.style.display = 'none';
-        payBtn.style.display = 'inline-block';
-        rechargeBtn.style.display = 'none';
-    } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
-        document.getElementById('checkout-diff').textContent = diff.toFixed(2);
-        balanceRow.style.display = 'flex';
-        payBtn.style.display = 'none';
-        rechargeBtn.style.display = 'inline-block';
-    }
+    renderCouponSelector('checkout-coupon-selector', updateCheckoutSummary);
+    updateCheckoutSummary();
     
     showModal('checkout');
 }
@@ -416,9 +548,16 @@ function showCheckoutModal() {
 async function payOrder() {
     if (!pendingOrder) return;
     
+    const requestBody = {};
+    if (selectedCoupon) {
+        requestBody.coupon_id = selectedCoupon.id;
+    }
+    
     try {
         const response = await fetch(`/api/orders/${pendingOrder.id}/pay`, {
-            method: 'POST'
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
         });
         
         const data = await response.json();
@@ -427,20 +566,21 @@ async function payOrder() {
             hideModal('checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            
+            let successMsg = `付款成功！订单号: ${data.order_id}`;
+            if (data.coupon_used) {
+                successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
+            }
+            
             loadProducts();
             loadOrders();
             pendingOrder = null;
-            showToast(`付款成功！订单号: ${data.order_id}`);
+            selectedCoupon = null;
+            showToast(successMsg);
         } else {
             if (data.error === '余额不足') {
-                showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
-                if (currentUser.balance < pendingOrder.total_price) {
-                    const diff = pendingOrder.total_price - currentUser.balance;
-                    document.getElementById('checkout-diff').textContent = diff.toFixed(2);
-                    document.getElementById('balance-row').style.display = 'flex';
-                    document.getElementById('pay-btn').style.display = 'none';
-                    document.getElementById('recharge-btn').style.display = 'inline-block';
-                }
+                const required = data.required || (pendingOrder.total_price - (selectedCoupon ? selectedCoupon.amount : 0));
+                showToast(`余额不足！需要 ¥${required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
             } else {
                 showToast(data.error || '付款失败');
             }
@@ -1006,6 +1146,9 @@ async function checkoutCart() {
         return;
     }
 
+    selectedCoupon = null;
+    await loadAvailableCoupons();
+
     let totalPrice = 0;
     const itemIds = [];
     const details = [];
@@ -1040,21 +1183,8 @@ async function checkoutCart() {
     document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
 
-    const balanceRow = document.getElementById('cart-balance-row');
-    const payBtn = document.getElementById('cart-pay-btn');
-    const rechargeBtn = document.getElementById('cart-recharge-btn');
-
-    if (currentUser.balance >= totalPrice) {
-        balanceRow.style.display = 'none';
-        payBtn.style.display = 'inline-block';
-        rechargeBtn.style.display = 'none';
-    } else {
-        const diff = totalPrice - currentUser.balance;
-        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
-        balanceRow.style.display = 'flex';
-        payBtn.style.display = 'none';
-        rechargeBtn.style.display = 'inline-block';
-    }
+    renderCouponSelector('cart-checkout-coupon-selector', updateCheckoutSummary);
+    updateCheckoutSummary();
 
     showModal('cart-checkout');
 }
@@ -1065,11 +1195,16 @@ async function payCartCheckout() {
         return;
     }
 
+    const requestBody = { item_ids: pendingCartCheckout.itemIds };
+    if (selectedCoupon) {
+        requestBody.coupon_id = selectedCoupon.id;
+    }
+
     try {
         const response = await fetch('/api/cart/checkout', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ item_ids: pendingCartCheckout.itemIds })
+            body: JSON.stringify(requestBody)
         });
 
         const data = await response.json();
@@ -1078,9 +1213,16 @@ async function payCartCheckout() {
             hideModal('cart-checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            
+            let successMsg = `付款成功！订单号: ${data.order_ids.join(', ')}`;
+            if (data.coupon_used) {
+                successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
+            }
+            
             selectedCartItems.clear();
+            selectedCoupon = null;
             await loadCart();
-            showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
+            showToast(successMsg);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
@@ -1145,17 +1287,298 @@ async function quickAddToCart(productId) {
     }
 }
 
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.admin-section').forEach(sec => sec.style.display = 'none');
     
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
-    } else if (page === 'cart') {
-        loadCart();
+    event.target.classList.add('active');
+    document.getElementById(`admin-${tab}-section`).style.display = 'block';
+}
+
+async function loadUserCoupons() {
+    try {
+        const userResponse = await fetch('/api/user');
+        if (userResponse.ok) {
+            const user = await userResponse.json();
+            currentUser = user;
+            renderLevelProgress(user);
+            renderClaimableCoupons(user.available_levels);
+        }
+
+        const couponsResponse = await fetch('/api/user/coupons');
+        if (couponsResponse.ok) {
+            const coupons = await couponsResponse.json();
+            renderUserCoupons(coupons);
+        }
+    } catch (error) {
+        console.error('Load coupons error:', error);
+    }
+}
+
+function renderLevelProgress(user) {
+    const progressSection = document.getElementById('level-progress-section');
+    const currentLevel = user.current_level;
+    const nextLevel = user.next_level;
+    const growthValue = user.growth_value;
+
+    let html = `
+        <div class="level-current">
+            <span class="level-name">${currentLevel ? currentLevel.level_name : '普通会员'}</span>
+            <span class="growth-value">成长值: ${growthValue}</span>
+        </div>
+    `;
+
+    if (nextLevel) {
+        const progress = ((growthValue - currentLevel.min_growth) / (nextLevel.min_growth - currentLevel.min_growth)) * 100;
+        const progressPercent = Math.min(100, Math.max(0, progress));
+        
+        html += `
+            <div class="level-progress-bar">
+                <div class="level-progress-fill" style="width: ${progressPercent}%"></div>
+            </div>
+            <div class="level-next-info">
+                距离 <span class="next-level-name">${nextLevel.level_name}</span> 还差 
+                <span class="growth-needed">${(nextLevel.min_growth - growthValue).toFixed(0)}</span> 成长值
+            </div>
+        `;
+    } else {
+        html += `
+            <div class="level-progress-bar">
+                <div class="level-progress-fill" style="width: 100%"></div>
+            </div>
+            <div class="level-next-info">
+                您已达到最高等级！
+            </div>
+        `;
+    }
+
+    progressSection.innerHTML = html;
+}
+
+function renderClaimableCoupons(availableLevels) {
+    const container = document.getElementById('claimable-coupons-container');
+    
+    if (!availableLevels || availableLevels.length === 0) {
+        container.innerHTML = '<p class="empty-text">暂无可用等级</p>';
+        return;
+    }
+
+    const unclaimedLevels = availableLevels.filter(l => !l.is_claimed);
+    const claimedLevels = availableLevels.filter(l => l.is_claimed);
+
+    if (unclaimedLevels.length === 0) {
+        container.innerHTML = '<p class="empty-text">您已领取所有可领取的等级优惠券</p>';
+        return;
+    }
+
+    container.innerHTML = unclaimedLevels.map(level => `
+        <div class="coupon-card available">
+            <div class="coupon-left">
+                <div class="coupon-amount">¥${level.coupon_amount}</div>
+                <div class="coupon-desc">无门槛优惠券</div>
+            </div>
+            <div class="coupon-right">
+                <div class="coupon-level">${level.level_name}</div>
+                <div class="coupon-condition">成长值: ${level.min_growth}${level.max_growth ? '-' + level.max_growth : '+'}</div>
+                <button class="btn btn-primary btn-small" onclick="claimLevelCoupon(${level.id})">立即领取</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function renderUserCoupons(coupons) {
+    const container = document.getElementById('user-coupons-container');
+    
+    if (!coupons || coupons.length === 0) {
+        container.innerHTML = '<p class="empty-text">暂无优惠券</p>';
+        return;
+    }
+
+    const unusedCoupons = coupons.filter(c => c.is_used === 0);
+    const usedCoupons = coupons.filter(c => c.is_used === 1);
+
+    let html = '';
+
+    if (unusedCoupons.length > 0) {
+        html += '<h4 style="margin-bottom: 15px;">可使用</h4>';
+        html += unusedCoupons.map(coupon => `
+            <div class="coupon-card unused">
+                <div class="coupon-left">
+                    <div class="coupon-amount">¥${coupon.amount}</div>
+                    <div class="coupon-desc">无门槛优惠券</div>
+                </div>
+                <div class="coupon-right">
+                    <div class="coupon-level">${coupon.level_name || '专属优惠券'}</div>
+                    <div class="coupon-date">领取时间: ${new Date(coupon.created_at).toLocaleDateString('zh-CN')}</div>
+                    <div class="coupon-status">未使用</div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    if (usedCoupons.length > 0) {
+        html += '<h4 style="margin-bottom: 15px; margin-top: 30px;">已使用</h4>';
+        html += usedCoupons.map(coupon => `
+            <div class="coupon-card used">
+                <div class="coupon-left">
+                    <div class="coupon-amount">¥${coupon.amount}</div>
+                    <div class="coupon-desc">无门槛优惠券</div>
+                </div>
+                <div class="coupon-right">
+                    <div class="coupon-level">${coupon.level_name || '专属优惠券'}</div>
+                    <div class="coupon-date">使用时间: ${coupon.used_at ? new Date(coupon.used_at).toLocaleDateString('zh-CN') : '-'}</div>
+                    <div class="coupon-status">已使用</div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    container.innerHTML = html;
+}
+
+async function claimLevelCoupon(levelId) {
+    try {
+        const response = await fetch(`/api/user/claim-level-coupon/${levelId}`, {
+            method: 'POST'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(`恭喜！获得 ¥${data.amount} ${data.level_name} 优惠券`);
+            loadUserCoupons();
+        } else {
+            showToast(data.error || '领取失败');
+        }
+    } catch (error) {
+        showToast('领取失败，请重试');
+    }
+}
+
+async function loadAdminLevels() {
+    try {
+        const response = await fetch('/api/admin/levels');
+        if (response.ok) {
+            const levels = await response.json();
+            renderAdminLevels(levels);
+        }
+    } catch (error) {
+        console.error('Load admin levels error:', error);
+    }
+}
+
+function renderAdminLevels(levels) {
+    const container = document.getElementById('admin-levels-container');
+    
+    if (levels.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无等级配置</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = levels.map(level => `
+        <div class="admin-level-card">
+            <div class="level-info-main">
+                <h4 class="level-name">${level.level_name}</h4>
+                <div class="level-growth">
+                    成长值范围: ${level.min_growth}${level.max_growth ? ' - ' + level.max_growth : ' 以上'}
+                </div>
+                <div class="level-coupon">
+                    优惠券金额: ¥${level.coupon_amount}
+                </div>
+            </div>
+            <div class="admin-card-actions">
+                <button class="btn btn-secondary" onclick="editLevel(${level.id})">编辑</button>
+                <button class="btn btn-danger" onclick="deleteLevel(${level.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function clearLevelForm() {
+    document.getElementById('edit-level-id').value = '';
+    document.getElementById('level-name').value = '';
+    document.getElementById('level-min-growth').value = '';
+    document.getElementById('level-max-growth').value = '';
+    document.getElementById('level-coupon-amount').value = '';
+    document.getElementById('level-sort-order').value = '';
+    document.getElementById('add-level-title').textContent = '添加等级';
+}
+
+async function handleAddLevel(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-level-id').value;
+    const levelData = {
+        level_name: document.getElementById('level-name').value,
+        min_growth: parseFloat(document.getElementById('level-min-growth').value) || 0,
+        max_growth: document.getElementById('level-max-growth').value !== '' ? parseFloat(document.getElementById('level-max-growth').value) : null,
+        coupon_amount: parseFloat(document.getElementById('level-coupon-amount').value) || 0,
+        sort_order: parseInt(document.getElementById('level-sort-order').value) || 0
+    };
+    
+    try {
+        let response;
+        const url = editId ? `/api/admin/levels/${editId}` : '/api/admin/levels';
+        const method = editId ? 'PUT' : 'POST';
+        
+        response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(levelData)
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-level');
+            clearLevelForm();
+            loadAdminLevels();
+            showToast(editId ? '等级更新成功！' : '等级添加成功！');
+        } else {
+            showError('level-error', data.error);
+        }
+    } catch (error) {
+        showError('level-error', '操作失败，请重试');
+    }
+}
+
+function editLevel(levelId) {
+    fetch(`/api/admin/levels/${levelId}`)
+        .then(response => response.json())
+        .then(level => {
+            document.getElementById('edit-level-id').value = level.id;
+            document.getElementById('level-name').value = level.level_name;
+            document.getElementById('level-min-growth').value = level.min_growth;
+            document.getElementById('level-max-growth').value = level.max_growth !== null ? level.max_growth : '';
+            document.getElementById('level-coupon-amount').value = level.coupon_amount;
+            document.getElementById('level-sort-order').value = level.sort_order;
+            document.getElementById('add-level-title').textContent = '编辑等级';
+            showModal('add-level');
+        })
+        .catch(() => showToast('加载等级信息失败'));
+}
+
+async function deleteLevel(levelId) {
+    if (!confirm('确定要删除这个等级吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/admin/levels/${levelId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadAdminLevels();
+            showToast('等级已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
     }
 }
