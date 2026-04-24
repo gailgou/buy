@@ -44,10 +44,28 @@ async function refreshUserInfo() {
         if (response.ok) {
             const user = await response.json();
             setLoggedInUser(user);
+            return user;
         }
     } catch (error) {
         console.error('Refresh user info error:', error);
     }
+    return null;
+}
+
+function checkNewCoupons(oldUser, newUser) {
+    if (!oldUser || !newUser) return [];
+    
+    const oldClaimedLevels = oldUser.available_levels 
+        ? oldUser.available_levels.filter(l => l.is_claimed).map(l => l.id)
+        : [];
+    
+    const newAvailableLevels = newUser.available_levels 
+        ? newUser.available_levels.filter(l => !l.is_claimed)
+        : [];
+    
+    const newUnclaimedLevels = newAvailableLevels.filter(l => !oldClaimedLevels.includes(l.id));
+    
+    return newUnclaimedLevels;
 }
 
 function setGuestMode() {
@@ -560,6 +578,8 @@ async function showCheckoutModal() {
 async function payOrder() {
     if (!pendingOrder) return;
     
+    const oldUser = currentUser ? { ...currentUser, available_levels: currentUser.available_levels ? [...currentUser.available_levels] : [] } : null;
+    
     const requestBody = {};
     if (selectedCoupon) {
         requestBody.coupon_id = selectedCoupon.id;
@@ -582,12 +602,22 @@ async function payOrder() {
                 successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
             }
             
-            await refreshUserInfo();
+            const newUser = await refreshUserInfo();
             loadProducts();
             loadOrders();
             pendingOrder = null;
             selectedCoupon = null;
-            showToast(successMsg);
+            
+            const newCoupons = checkNewCoupons(oldUser, newUser);
+            if (newCoupons.length > 0) {
+                const couponNames = newCoupons.map(l => l.level_name).join('、');
+                showToast(successMsg, {
+                    action: "showPage('coupons')",
+                    actionText: `领取${couponNames}优惠券`
+                });
+            } else {
+                showToast(successMsg);
+            }
         } else {
             if (data.error === '余额不足') {
                 const required = data.required || (pendingOrder.total_price - (selectedCoupon ? selectedCoupon.amount : 0));
@@ -1206,6 +1236,8 @@ async function payCartCheckout() {
         return;
     }
 
+    const oldUser = currentUser ? { ...currentUser, available_levels: currentUser.available_levels ? [...currentUser.available_levels] : [] } : null;
+
     const requestBody = { item_ids: pendingCartCheckout.itemIds };
     if (selectedCoupon) {
         requestBody.coupon_id = selectedCoupon.id;
@@ -1228,11 +1260,21 @@ async function payCartCheckout() {
                 successMsg += ` (使用优惠券优惠 ¥${data.coupon_discount})`;
             }
             
-            await refreshUserInfo();
+            const newUser = await refreshUserInfo();
             selectedCartItems.clear();
             selectedCoupon = null;
             await loadCart();
-            showToast(successMsg);
+            
+            const newCoupons = checkNewCoupons(oldUser, newUser);
+            if (newCoupons.length > 0) {
+                const couponNames = newCoupons.map(l => l.level_name).join('、');
+                showToast(successMsg, {
+                    action: "showPage('coupons')",
+                    actionText: `领取${couponNames}优惠券`
+                });
+            } else {
+                showToast(successMsg);
+            }
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
