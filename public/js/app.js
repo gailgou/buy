@@ -19,6 +19,12 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('lottery-option-form').addEventListener('submit', handleLotteryOptionSubmit);
+    
+    const lotteryBtn = document.getElementById('lottery-nav-btn');
+    if (lotteryBtn) {
+        lotteryBtn.setAttribute('onclick', 'initLotteryModal()');
+    }
 }
 
 async function checkAuth() {
@@ -55,6 +61,8 @@ function setLoggedInUser(user) {
     } else {
         document.getElementById('admin-btn').style.display = 'none';
     }
+    
+    loadLotteryConfigForUser();
 }
 
 function showPage(page) {
@@ -394,16 +402,48 @@ function showCheckoutModal() {
     document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
     
+    const discountRow = document.getElementById('discount-row');
+    const discountInfo = document.getElementById('discount-info');
+    const discountAmount = document.getElementById('discount-amount');
+    
+    let bestDiscount = null;
+    let finalPrice = pendingOrder.total_price;
+    
+    if (currentLotteryConfig && currentLotteryConfig.user_info && currentLotteryConfig.user_info.unused_prizes) {
+        const unusedPrizes = currentLotteryConfig.user_info.unused_prizes;
+        if (unusedPrizes.length > 0) {
+            bestDiscount = unusedPrizes[0];
+            const discountValue = bestDiscount.discount_value;
+            const discountType = bestDiscount.discount_type;
+            
+            if (discountType === 'percentage') {
+                finalPrice = pendingOrder.total_price * (1 - discountValue / 100);
+                discountInfo.textContent = `使用优惠券: ${bestDiscount.prize_name} (${discountValue}%折扣)`;
+                discountAmount.textContent = `-${(pendingOrder.total_price - finalPrice).toFixed(2)}`;
+            } else if (discountType === 'fixed') {
+                finalPrice = Math.max(0, pendingOrder.total_price - discountValue);
+                discountInfo.textContent = `使用优惠券: ${bestDiscount.prize_name} (减${discountValue}元)`;
+                discountAmount.textContent = `-${discountValue.toFixed(2)}`;
+            }
+            
+            if (discountRow) discountRow.style.display = 'flex';
+        } else {
+            if (discountRow) discountRow.style.display = 'none';
+        }
+    } else {
+        if (discountRow) discountRow.style.display = 'none';
+    }
+    
     const balanceRow = document.getElementById('balance-row');
     const payBtn = document.getElementById('pay-btn');
     const rechargeBtn = document.getElementById('recharge-btn');
     
-    if (currentUser.balance >= pendingOrder.total_price) {
+    if (currentUser.balance >= finalPrice) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
+        const diff = finalPrice - currentUser.balance;
         document.getElementById('checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -429,6 +469,7 @@ async function payOrder() {
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             loadProducts();
             loadOrders();
+            await loadLotteryConfigForUser();
             pendingOrder = null;
             showToast(`付款成功！订单号: ${data.order_id}`);
         } else {
@@ -1080,6 +1121,7 @@ async function payCartCheckout() {
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             selectedCartItems.clear();
             await loadCart();
+            await loadLotteryConfigForUser();
             showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
         } else {
             if (data.error === '余额不足') {
@@ -1157,5 +1199,516 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'admin-lottery') {
+        loadLotteryConfig();
+        loadLotteryOptions();
+    }
+}
+
+function showAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    if (tab === 'products') {
+        document.getElementById('admin-page').style.display = 'block';
+        document.getElementById('admin-lottery-page').style.display = 'none';
+        loadAdminProducts();
+    } else if (tab === 'lottery') {
+        document.getElementById('admin-page').style.display = 'none';
+        document.getElementById('admin-lottery-page').style.display = 'block';
+        loadLotteryConfig();
+        loadLotteryOptions();
+    }
+}
+
+let currentLotteryConfig = null;
+let currentLotteryOptions = [];
+let isSpinning = false;
+
+async function loadLotteryConfigForUser() {
+    try {
+        const response = await fetch('/api/lucky-draw/config');
+        if (response.ok) {
+            const data = await response.json();
+            currentLotteryConfig = data;
+            currentLotteryOptions = data.options || [];
+            
+            const lotteryBtn = document.getElementById('lottery-nav-btn');
+            if (lotteryBtn) {
+                if (data.is_active && currentUser) {
+                    lotteryBtn.style.display = 'inline-block';
+                } else {
+                    lotteryBtn.style.display = 'none';
+                }
+            }
+        }
+    } catch (error) {
+        console.error('Load lottery config error:', error);
+    }
+}
+
+async function initLotteryModal() {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    await loadLotteryConfigForUser();
+    
+    if (!currentLotteryConfig || !currentLotteryConfig.is_active) {
+        showToast('抽奖活动暂未开启');
+        hideModal('lottery');
+        return;
+    }
+    
+    showModal('lottery');
+    
+    const chancesSpan = document.getElementById('lottery-chances');
+    if (chancesSpan && currentLotteryConfig.user_info) {
+        chancesSpan.textContent = currentLotteryConfig.user_info.remaining_chances || 0;
+    }
+    
+    const unusedPrizes = currentLotteryConfig.user_info?.unused_prizes || [];
+    const prizesSection = document.getElementById('unused-prizes-section');
+    const prizesList = document.getElementById('unused-prizes-list');
+    
+    if (prizesSection && prizesList) {
+        if (unusedPrizes.length > 0) {
+            prizesSection.style.display = 'block';
+            prizesList.innerHTML = unusedPrizes.map(prize => `
+                <div class="prize-badge">${prize.prize_name}</div>
+            `).join('');
+        } else {
+            prizesSection.style.display = 'none';
+        }
+    }
+    
+    drawWheel();
+    updateSpinButton();
+}
+
+function drawWheel() {
+    const canvas = document.getElementById('wheel-canvas');
+    if (!canvas) return;
+    
+    const ctx = canvas.getContext('2d');
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+    const radius = 150;
+    const innerRadius = 40;
+    
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    if (currentLotteryOptions.length === 0) {
+        ctx.fillStyle = '#f0f0f0';
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        ctx.fill();
+        
+        ctx.fillStyle = '#999';
+        ctx.font = '16px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('暂无奖品', centerX, centerY);
+        return;
+    }
+    
+    const colors = [
+        '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4',
+        '#FFEAA7', '#DDA0DD', '#98D8C8', '#F7DC6F',
+        '#BB8FCE', '#85C1E9', '#F8B739', '#52B788'
+    ];
+    
+    const sliceAngle = (Math.PI * 2) / currentLotteryOptions.length;
+    
+    currentLotteryOptions.forEach((option, index) => {
+        const startAngle = index * sliceAngle - Math.PI / 2;
+        const endAngle = startAngle + sliceAngle;
+        
+        ctx.fillStyle = colors[index % colors.length];
+        ctx.beginPath();
+        ctx.moveTo(centerX, centerY);
+        ctx.arc(centerX, centerY, radius, startAngle, endAngle);
+        ctx.closePath();
+        ctx.fill();
+        
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(centerX, centerY);
+        ctx.arc(centerX, centerY, radius, startAngle, endAngle);
+        ctx.closePath();
+        ctx.stroke();
+        
+        const textAngle = startAngle + sliceAngle / 2;
+        const textRadius = radius - 35;
+        const textX = centerX + Math.cos(textAngle) * textRadius;
+        const textY = centerY + Math.sin(textAngle) * textRadius;
+        
+        ctx.save();
+        ctx.translate(textX, textY);
+        ctx.rotate(textAngle + Math.PI / 2);
+        
+        ctx.fillStyle = option.is_lose ? '#666' : '#fff';
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        
+        const maxLength = 6;
+        const displayName = option.name.length > maxLength ? option.name.substring(0, maxLength) + '...' : option.name;
+        ctx.fillText(displayName, 0, 0);
+        
+        ctx.restore();
+    });
+    
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, innerRadius, 0, Math.PI * 2);
+    ctx.fill();
+    
+    ctx.strokeStyle = '#e0e0e0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(centerX, centerY, innerRadius, 0, Math.PI * 2);
+    ctx.stroke();
+}
+
+function updateSpinButton() {
+    const spinBtn = document.getElementById('spin-btn');
+    if (!spinBtn) return;
+    
+    const remainingChances = currentLotteryConfig?.user_info?.remaining_chances || 0;
+    
+    if (remainingChances <= 0 || isSpinning) {
+        spinBtn.disabled = true;
+        spinBtn.textContent = remainingChances <= 0 ? '次数不足' : '抽奖中...';
+    } else {
+        spinBtn.disabled = false;
+        spinBtn.textContent = '抽奖';
+    }
+}
+
+async function spinWheel() {
+    if (isSpinning) return;
+    
+    const remainingChances = currentLotteryConfig?.user_info?.remaining_chances || 0;
+    if (remainingChances <= 0) {
+        showToast('抽奖机会不足，购物可获得更多抽奖机会');
+        return;
+    }
+    
+    isSpinning = true;
+    updateSpinButton();
+    
+    try {
+        const response = await fetch('/api/lucky-draw/spin', {
+            method: 'POST'
+        });
+        
+        const data = await response.json();
+        
+        if (!response.ok) {
+            isSpinning = false;
+            updateSpinButton();
+            showToast(data.error || '抽奖失败');
+            return;
+        }
+        
+        const wheel = document.getElementById('lottery-wheel');
+        if (!wheel) {
+            isSpinning = false;
+            showLotteryResult(data.prize);
+            return;
+        }
+        
+        const targetIndex = data.spin_index || 0;
+        const sliceAngle = 360 / currentLotteryOptions.length;
+        const currentRotation = getCurrentRotation(wheel);
+        const targetRotation = 360 * 5 + (360 - (targetIndex * sliceAngle + sliceAngle / 2));
+        const finalRotation = currentRotation + targetRotation - (currentRotation % 360);
+        
+        wheel.style.transform = `rotate(${finalRotation}deg)`;
+        
+        setTimeout(async () => {
+            isSpinning = false;
+            
+            await loadLotteryConfigForUser();
+            
+            updateSpinButton();
+            
+            const chancesSpan = document.getElementById('lottery-chances');
+            if (chancesSpan && currentLotteryConfig?.user_info) {
+                chancesSpan.textContent = currentLotteryConfig.user_info.remaining_chances;
+            }
+            
+            const unusedPrizesSection = document.getElementById('unused-prizes-section');
+            const unusedPrizesList = document.getElementById('unused-prizes-list');
+            if (unusedPrizesSection && unusedPrizesList && currentLotteryConfig?.user_info?.unused_prizes?.length > 0) {
+                unusedPrizesSection.style.display = 'block';
+                unusedPrizesList.innerHTML = currentLotteryConfig.user_info.unused_prizes
+                    .filter(p => !p.is_used)
+                    .map(prize => `
+                        <div class="prize-badge">${prize.prize_name}</div>
+                    `).join('');
+            } else if (unusedPrizesSection) {
+                unusedPrizesSection.style.display = 'none';
+            }
+            
+            showLotteryResult(data.prize);
+        }, 4500);
+        
+    } catch (error) {
+        isSpinning = false;
+        updateSpinButton();
+        console.error('Spin error:', error);
+        showToast('抽奖失败，请重试');
+    }
+}
+
+function getCurrentRotation(element) {
+    const transform = element.style.transform;
+    if (!transform || transform === 'none') return 0;
+    
+    const match = transform.match(/rotate\(([-+]?[\d.]+)deg\)/);
+    return match ? parseFloat(match[1]) : 0;
+}
+
+function showLotteryResult(prize) {
+    const resultIcon = document.getElementById('lottery-result-icon');
+    const resultTitle = document.getElementById('lottery-result-title');
+    const resultPrize = document.getElementById('lottery-result-prize');
+    const resultDesc = document.getElementById('lottery-result-desc');
+    
+    if (!resultIcon || !resultTitle || !resultPrize || !resultDesc) return;
+    
+    if (prize.is_winner) {
+        resultIcon.textContent = '🎉';
+        resultTitle.textContent = '恭喜中奖!';
+        resultPrize.textContent = prize.name;
+        
+        if (prize.discount_type === 'percentage') {
+            const actualDiscount = 100 - prize.discount_value;
+            resultDesc.textContent = `获得 ${actualDiscount}折 优惠券，下单时自动使用最高折扣`;
+        } else if (prize.discount_type === 'fixed') {
+            resultDesc.textContent = `获得 减免¥${prize.discount_value} 优惠券，下单时自动使用最高折扣`;
+        } else {
+            resultDesc.textContent = '优惠券已发放，下单时自动使用最高折扣';
+        }
+    } else {
+        resultIcon.textContent = '😢';
+        resultTitle.textContent = '很遗憾';
+        resultPrize.textContent = prize.name;
+        resultDesc.textContent = '再接再厉，购物可获得更多抽奖机会';
+    }
+    
+    showModal('lottery-result');
+}
+
+async function loadLotteryConfig() {
+    try {
+        const response = await fetch('/api/lucky-draw/config');
+        if (response.ok) {
+            const data = await response.json();
+            currentLotteryConfig = data;
+            
+            const activeCheckbox = document.getElementById('lottery-active');
+            const defaultChancesInput = document.getElementById('lottery-default-chances');
+            
+            if (activeCheckbox) {
+                activeCheckbox.checked = data.is_active;
+            }
+            if (defaultChancesInput) {
+                defaultChancesInput.value = data.default_chances || 3;
+            }
+        }
+    } catch (error) {
+        console.error('Load lottery config error:', error);
+    }
+}
+
+async function saveLotteryConfig() {
+    const isActive = document.getElementById('lottery-active')?.checked || false;
+    const defaultChances = parseInt(document.getElementById('lottery-default-chances')?.value) || 3;
+    
+    try {
+        const response = await fetch('/api/lucky-draw/admin/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                is_active: isActive,
+                default_chances: defaultChances
+            })
+        });
+        
+        if (response.ok) {
+            showToast('配置保存成功');
+            await loadLotteryConfigForUser();
+        } else {
+            const data = await response.json();
+            showToast(data.error || '保存失败');
+        }
+    } catch (error) {
+        console.error('Save lottery config error:', error);
+        showToast('保存失败，请重试');
+    }
+}
+
+async function loadLotteryOptions() {
+    try {
+        const response = await fetch('/api/lucky-draw/admin/options');
+        if (response.ok) {
+            const options = await response.json();
+            currentLotteryOptions = options;
+            renderLotteryOptions(options);
+        }
+    } catch (error) {
+        console.error('Load lottery options error:', error);
+    }
+}
+
+function renderLotteryOptions(options) {
+    const container = document.getElementById('lottery-options-list');
+    if (!container) return;
+    
+    if (options.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state" style="grid-column: 1/-1;">
+                <div class="icon">🎁</div>
+                <p>暂无奖品选项</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = options.map(option => `
+        <div class="lottery-option-card ${option.is_lose ? 'lose-option' : ''}">
+            <div class="lottery-option-name ${option.is_lose ? 'lose' : ''}">
+                ${option.name}
+                ${option.is_lose ? '<span style="font-size: 12px; color: #999;">(未中奖)</span>' : ''}
+            </div>
+            <div class="lottery-option-details">
+                <span>折扣: ${getDiscountDisplay(option)}</span>
+                <span>概率权重: ${option.probability}</span>
+                <span>排序: ${option.sort_order}</span>
+            </div>
+            <div class="lottery-option-actions">
+                <button class="btn btn-secondary btn-small" onclick="editLotteryOption(${option.id})">编辑</button>
+                <button class="btn btn-danger btn-small" onclick="deleteLotteryOption(${option.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function getDiscountDisplay(option) {
+    if (option.is_lose) return '无';
+    if (option.discount_type === 'percentage') {
+        return `${100 - option.discount_value}折`;
+    } else if (option.discount_type === 'fixed') {
+        return `减免¥${option.discount_value}`;
+    }
+    return '无';
+}
+
+function showAddLotteryOption() {
+    clearLotteryOptionForm();
+    document.getElementById('lottery-option-title').textContent = '添加奖品';
+    showModal('add-lottery-option');
+}
+
+function clearLotteryOptionForm() {
+    document.getElementById('edit-lottery-option-id').value = '';
+    document.getElementById('lottery-option-name').value = '';
+    document.getElementById('lottery-option-type').value = 'percentage';
+    document.getElementById('lottery-option-value').value = '0';
+    document.getElementById('lottery-option-probability').value = '10';
+    document.getElementById('lottery-option-order').value = '0';
+    document.getElementById('lottery-option-is-lose').checked = false;
+    clearErrors();
+}
+
+async function editLotteryOption(optionId) {
+    try {
+        const response = await fetch('/api/lucky-draw/admin/options');
+        if (response.ok) {
+            const options = await response.json();
+            const option = options.find(o => o.id === optionId);
+            
+            if (option) {
+                document.getElementById('edit-lottery-option-id').value = option.id;
+                document.getElementById('lottery-option-name').value = option.name;
+                document.getElementById('lottery-option-type').value = option.discount_type;
+                document.getElementById('lottery-option-value').value = option.discount_value;
+                document.getElementById('lottery-option-probability').value = option.probability;
+                document.getElementById('lottery-option-order').value = option.sort_order;
+                document.getElementById('lottery-option-is-lose').checked = option.is_lose === 1;
+                
+                document.getElementById('lottery-option-title').textContent = '编辑奖品';
+                showModal('add-lottery-option');
+            }
+        }
+    } catch (error) {
+        console.error('Edit lottery option error:', error);
+        showToast('加载失败，请重试');
+    }
+}
+
+async function deleteLotteryOption(optionId) {
+    if (!confirm('确定要删除这个奖品选项吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/lucky-draw/admin/options/${optionId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            showToast('删除成功');
+            loadLotteryOptions();
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete lottery option error:', error);
+        showToast('删除失败，请重试');
+    }
+}
+
+async function handleLotteryOptionSubmit(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-lottery-option-id').value;
+    const isLose = document.getElementById('lottery-option-is-lose').checked;
+    
+    const formData = {
+        name: document.getElementById('lottery-option-name').value,
+        discount_type: document.getElementById('lottery-option-type').value,
+        discount_value: parseFloat(document.getElementById('lottery-option-value').value) || 0,
+        probability: parseInt(document.getElementById('lottery-option-probability').value) || 10,
+        sort_order: parseInt(document.getElementById('lottery-option-order').value) || 0,
+        is_lose: isLose ? 1 : 0
+    };
+    
+    try {
+        let response;
+        const url = editId ? `/api/lucky-draw/admin/options/${editId}` : '/api/lucky-draw/admin/options';
+        const method = editId ? 'PUT' : 'POST';
+        
+        response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(formData)
+        });
+        
+        if (response.ok) {
+            hideModal('add-lottery-option');
+            showToast(editId ? '更新成功！' : '添加成功！');
+            loadLotteryOptions();
+        } else {
+            const data = await response.json();
+            showError('lottery-option-error', data.error);
+        }
+    } catch (error) {
+        showError('lottery-option-error', '操作失败，请重试');
     }
 }

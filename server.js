@@ -310,6 +310,7 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
 
 app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
     const orderId = req.params.id;
+    const userId = req.session.userId;
     
     try {
         const order = await getQuery(`
@@ -317,7 +318,7 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             FROM orders o
             JOIN products p ON o.product_id = p.id
             WHERE o.id = ? AND o.user_id = ?
-        `, [orderId, req.session.userId]);
+        `, [orderId, userId]);
 
         if (!order) {
             return res.status(404).json({ error: '订单不存在' });
@@ -331,12 +332,16 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
+        const originalPrice = order.total_price;
+        const bestDiscount = await getUserBestDiscount(userId);
+        const finalPrice = calculateDiscountedPrice(originalPrice, bestDiscount);
+        
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [userId]);
 
-        if (user.balance < order.total_price) {
+        if (user.balance < finalPrice) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: order.total_price,
+                required: finalPrice,
                 current: user.balance
             });
         }
@@ -344,29 +349,55 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
         await runQuery('BEGIN TRANSACTION');
 
         try {
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [finalPrice, userId]);
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
-            await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
-
+            
+            if (bestDiscount) {
+                await runQuery(`
+                    UPDATE orders 
+                    SET status = ?, original_price = ?, total_price = ?, discount_record_id = ?
+                    WHERE id = ?
+                `, ['paid', originalPrice, finalPrice, bestDiscount.id, orderId]);
+                await markDiscountAsUsed(bestDiscount.id);
+            } else {
+                await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
+            }
+            
+            await addDrawChanceToUser(userId);
+            
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [userId]);
+            const userChances = await getOrCreateUserDrawChances(userId);
+            
             res.json({ 
                 success: true, 
                 order_id: orderId,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                original_price: originalPrice,
+                final_price: finalPrice,
+                discount_applied: bestDiscount ? {
+                    id: bestDiscount.id,
+                    name: bestDiscount.prize_name,
+                    discount_value: bestDiscount.discount_value,
+                    discount_type: bestDiscount.discount_type
+                } : null,
+                new_draw_chance: 1,
+                remaining_chances: userChances.remaining_chances
             });
         } catch (error) {
             await runQuery('ROLLBACK');
             throw error;
         }
     } catch (error) {
+        console.error('Order pay error:', error);
         res.status(500).json({ error: '付款失败' });
     }
 });
 
 app.post('/api/purchase', isAuthenticated, async (req, res) => {
     const { product_id, quantity } = req.body;
+    const userId = req.session.userId;
     
     if (!product_id || !quantity || quantity <= 0) {
         return res.status(400).json({ error: '商品ID和数量是必填项' });
@@ -382,13 +413,16 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             return res.status(400).json({ error: '库存不足' });
         }
 
-        const totalPrice = product.price * quantity;
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
+        const originalPrice = product.price * quantity;
+        const bestDiscount = await getUserBestDiscount(userId);
+        const finalPrice = calculateDiscountedPrice(originalPrice, bestDiscount);
+        
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [userId]);
 
-        if (user.balance < totalPrice) {
+        if (user.balance < finalPrice) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: totalPrice,
+                required: finalPrice,
                 current: user.balance
             });
         }
@@ -396,26 +430,46 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
         await runQuery('BEGIN TRANSACTION');
 
         try {
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [finalPrice, userId]);
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, product_id]);
+            
             const result = await runQuery(`
-                INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                VALUES (?, ?, ?, ?, 'paid')
-            `, [req.session.userId, product_id, quantity, totalPrice]);
-
+                INSERT INTO orders (user_id, product_id, quantity, total_price, original_price, discount_record_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'paid')
+            `, [userId, product_id, quantity, finalPrice, originalPrice, bestDiscount ? bestDiscount.id : null]);
+            
+            if (bestDiscount) {
+                await markDiscountAsUsed(bestDiscount.id);
+            }
+            
+            await addDrawChanceToUser(userId);
+            
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [userId]);
+            const userChances = await getOrCreateUserDrawChances(userId);
+            
             res.json({ 
                 success: true, 
                 order_id: result.lastID,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                original_price: originalPrice,
+                final_price: finalPrice,
+                discount_applied: bestDiscount ? {
+                    id: bestDiscount.id,
+                    name: bestDiscount.prize_name,
+                    discount_value: bestDiscount.discount_value,
+                    discount_type: bestDiscount.discount_type
+                } : null,
+                new_draw_chance: 1,
+                remaining_chances: userChances.remaining_chances
             });
         } catch (error) {
             await runQuery('ROLLBACK');
             throw error;
         }
     } catch (error) {
+        console.error('Purchase error:', error);
         res.status(500).json({ error: '购买失败' });
     }
 });
@@ -611,6 +665,7 @@ app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
 
 app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     const { item_ids } = req.body;
+    const userId = req.session.userId;
 
     if (!item_ids || !Array.isArray(item_ids) || item_ids.length === 0) {
         return res.status(400).json({ error: '请选择要结算的商品' });
@@ -622,7 +677,7 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             FROM cart c
             JOIN products p ON c.product_id = p.id
             WHERE c.id IN (${item_ids.map(() => '?').join(',')}) AND c.user_id = ?
-        `, [...item_ids, req.session.userId]);
+        `, [...item_ids, userId]);
 
         if (cartItems.length === 0) {
             return res.status(404).json({ error: '购物车项不存在' });
@@ -644,12 +699,12 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
-        let totalPrice = 0;
+        let originalTotalPrice = 0;
         const orderDetails = [];
 
         for (const item of cartItems) {
             const itemTotal = item.price * item.quantity;
-            totalPrice += itemTotal;
+            originalTotalPrice += itemTotal;
             orderDetails.push({
                 product_id: item.product_id,
                 product_name: item.name,
@@ -660,11 +715,14 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user.balance < totalPrice) {
+        const bestDiscount = await getUserBestDiscount(userId);
+        const finalPrice = calculateDiscountedPrice(originalTotalPrice, bestDiscount);
+
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [userId]);
+        if (user.balance < finalPrice) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: totalPrice,
+                required: finalPrice,
                 current: user.balance
             });
         }
@@ -673,30 +731,61 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
         try {
             const orderIds = [];
-            for (const item of cartItems) {
+            const discountRecordId = bestDiscount ? bestDiscount.id : null;
+            
+            for (let i = 0; i < cartItems.length; i++) {
+                const item = cartItems[i];
                 const itemTotal = item.price * item.quantity;
+                const itemFinalPrice = bestDiscount ? 
+                    (i === 0 ? calculateDiscountedPrice(originalTotalPrice, bestDiscount) : 0) : 
+                    itemTotal;
+                
                 const result = await runQuery(`
-                    INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                    VALUES (?, ?, ?, ?, 'paid')
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
+                    INSERT INTO orders (user_id, product_id, quantity, total_price, original_price, discount_record_id, status)
+                    VALUES (?, ?, ?, ?, ?, ?, 'paid')
+                `, [
+                    userId, 
+                    item.product_id, 
+                    item.quantity, 
+                    bestDiscount ? (i === 0 ? finalPrice : itemTotal) : itemTotal, 
+                    itemTotal,
+                    (bestDiscount && i === 0) ? discountRecordId : null
+                ]);
                 orderIds.push(result.lastID);
 
                 await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
             }
 
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [finalPrice, userId]);
+
+            if (bestDiscount) {
+                await markDiscountAsUsed(bestDiscount.id);
+            }
+
+            await addDrawChanceToUser(userId);
 
             const placeholders = item_ids.map(() => '?').join(',');
-            await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
+            await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, userId]);
 
             await runQuery('COMMIT');
 
-            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [userId]);
+            const userChances = await getOrCreateUserDrawChances(userId);
+            
             res.json({ 
                 success: true, 
                 order_ids: orderIds,
-                total_price: totalPrice,
+                original_price: originalTotalPrice,
+                total_price: finalPrice,
                 new_balance: updatedUser.balance,
+                discount_applied: bestDiscount ? {
+                    id: bestDiscount.id,
+                    name: bestDiscount.prize_name,
+                    discount_value: bestDiscount.discount_value,
+                    discount_type: bestDiscount.discount_type
+                } : null,
+                new_draw_chance: 1,
+                remaining_chances: userChances.remaining_chances,
                 details: orderDetails
             });
         } catch (error) {
@@ -706,6 +795,350 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+async function getOrCreateUserDrawChances(userId) {
+    let userChances = await getQuery('SELECT * FROM user_draw_chances WHERE user_id = ?', [userId]);
+    if (!userChances) {
+        const config = await getQuery('SELECT default_chances FROM lucky_draw_config');
+        const defaultChances = config ? config.default_chances : 3;
+        await runQuery(`
+            INSERT INTO user_draw_chances (user_id, remaining_chances, total_earned)
+            VALUES (?, ?, ?)
+        `, [userId, defaultChances, defaultChances]);
+        userChances = await getQuery('SELECT * FROM user_draw_chances WHERE user_id = ?', [userId]);
+    }
+    return userChances;
+}
+
+async function addDrawChanceToUser(userId) {
+    await getOrCreateUserDrawChances(userId);
+    await runQuery(`
+        UPDATE user_draw_chances 
+        SET remaining_chances = remaining_chances + 1, total_earned = total_earned + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE user_id = ?
+    `, [userId]);
+}
+
+async function getUserBestDiscount(userId) {
+    const unusedPrizes = await allQuery(`
+        SELECT dr.*, ldo.name as prize_name
+        FROM draw_records dr
+        JOIN lucky_draw_options ldo ON dr.option_id = ldo.id
+        WHERE dr.user_id = ? AND dr.is_winner = 1 AND dr.is_used = 0
+        ORDER BY dr.discount_value DESC
+    `, [userId]);
+    
+    if (unusedPrizes.length === 0) {
+        return null;
+    }
+    
+    return unusedPrizes[0];
+}
+
+function calculateDiscountedPrice(originalPrice, discount) {
+    if (!discount) return originalPrice;
+    
+    if (discount.discount_type === 'percentage') {
+        return originalPrice * (1 - discount.discount_value / 100);
+    } else if (discount.discount_type === 'fixed') {
+        return Math.max(0, originalPrice - discount.discount_value);
+    }
+    return originalPrice;
+}
+
+async function markDiscountAsUsed(discountRecordId) {
+    await runQuery(`
+        UPDATE draw_records 
+        SET is_used = 1, used_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+    `, [discountRecordId]);
+}
+
+app.get('/api/lucky-draw/config', async (req, res) => {
+    try {
+        const config = await getQuery('SELECT * FROM lucky_draw_config LIMIT 1');
+        const options = await allQuery('SELECT * FROM lucky_draw_options ORDER BY sort_order ASC');
+        
+        let userInfo = null;
+        if (req.session && req.session.userId) {
+            const userChances = await getOrCreateUserDrawChances(req.session.userId);
+            const unusedPrizes = await allQuery(`
+                SELECT dr.*, ldo.name as prize_name
+                FROM draw_records dr
+                JOIN lucky_draw_options ldo ON dr.option_id = ldo.id
+                WHERE dr.user_id = ? AND dr.is_winner = 1 AND dr.is_used = 0
+                ORDER BY dr.discount_value DESC
+            `, [req.session.userId]);
+            
+            userInfo = {
+                remaining_chances: userChances.remaining_chances,
+                unused_prizes: unusedPrizes
+            };
+        }
+        
+        res.json({
+            is_active: config ? config.is_active === 1 : false,
+            options: options,
+            user_info: userInfo
+        });
+    } catch (error) {
+        console.error('Get lucky draw config error:', error);
+        res.status(500).json({ error: '获取抽奖配置失败' });
+    }
+});
+
+app.post('/api/lucky-draw/admin/config', isAdmin, async (req, res) => {
+    try {
+        const { is_active, default_chances } = req.body;
+        
+        const existing = await getQuery('SELECT * FROM lucky_draw_config LIMIT 1');
+        if (existing) {
+            await runQuery(`
+                UPDATE lucky_draw_config 
+                SET is_active = ?, default_chances = ?, updated_at = CURRENT_TIMESTAMP
+            `, [is_active ? 1 : 0, parseInt(default_chances) || 3]);
+        } else {
+            await runQuery(`
+                INSERT INTO lucky_draw_config (is_active, default_chances)
+                VALUES (?, ?)
+            `, [is_active ? 1 : 0, parseInt(default_chances) || 3]);
+        }
+        
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update lucky draw config error:', error);
+        res.status(500).json({ error: '更新抽奖配置失败' });
+    }
+});
+
+app.get('/api/lucky-draw/admin/options', isAdmin, async (req, res) => {
+    try {
+        const options = await allQuery('SELECT * FROM lucky_draw_options ORDER BY sort_order ASC');
+        res.json(options);
+    } catch (error) {
+        console.error('Get lucky draw options error:', error);
+        res.status(500).json({ error: '获取抽奖选项失败' });
+    }
+});
+
+app.post('/api/lucky-draw/admin/options', isAdmin, async (req, res) => {
+    try {
+        const { name, discount_type, discount_value, probability, is_lose, sort_order } = req.body;
+        
+        if (!name) {
+            return res.status(400).json({ error: '选项名称不能为空' });
+        }
+        
+        const newProbability = parseInt(probability) || 10;
+        if (newProbability < 0 || newProbability > 100) {
+            return res.status(400).json({ error: '概率值必须在0-100之间' });
+        }
+        
+        const existingOptions = await allQuery('SELECT probability FROM lucky_draw_options');
+        const currentTotal = existingOptions.reduce((sum, opt) => sum + opt.probability, 0);
+        
+        if (currentTotal + newProbability > 100) {
+            return res.status(400).json({ 
+                error: `概率总和不能超过100%。当前总概率: ${currentTotal}%, 新增后: ${currentTotal + newProbability}%` 
+            });
+        }
+        
+        const result = await runQuery(`
+            INSERT INTO lucky_draw_options (name, discount_type, discount_value, probability, is_lose, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, [
+            name,
+            discount_type || 'percentage',
+            parseFloat(discount_value) || 0,
+            newProbability,
+            is_lose ? 1 : 0,
+            parseInt(sort_order) || 0
+        ]);
+        
+        res.json({ success: true, option_id: result.lastID });
+    } catch (error) {
+        console.error('Add lucky draw option error:', error);
+        res.status(500).json({ error: '添加抽奖选项失败' });
+    }
+});
+
+app.put('/api/lucky-draw/admin/options/:id', isAdmin, async (req, res) => {
+    try {
+        const optionId = req.params.id;
+        const { name, discount_type, discount_value, probability, is_lose, sort_order } = req.body;
+        
+        const existing = await getQuery('SELECT * FROM lucky_draw_options WHERE id = ?', [optionId]);
+        if (!existing) {
+            return res.status(404).json({ error: '选项不存在' });
+        }
+        
+        const newProbability = probability !== undefined ? parseInt(probability) : existing.probability;
+        if (newProbability < 0 || newProbability > 100) {
+            return res.status(400).json({ error: '概率值必须在0-100之间' });
+        }
+        
+        if (probability !== undefined && newProbability !== existing.probability) {
+            const otherOptions = await allQuery('SELECT probability FROM lucky_draw_options WHERE id != ?', [optionId]);
+            const currentTotal = otherOptions.reduce((sum, opt) => sum + opt.probability, 0);
+            
+            if (currentTotal + newProbability > 100) {
+                return res.status(400).json({ 
+                    error: `概率总和不能超过100%。其他选项总概率: ${currentTotal}%, 更新后: ${currentTotal + newProbability}%` 
+                });
+            }
+        }
+        
+        await runQuery(`
+            UPDATE lucky_draw_options 
+            SET name = ?, discount_type = ?, discount_value = ?, probability = ?, is_lose = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        `, [
+            name || existing.name,
+            discount_type || existing.discount_type,
+            discount_value !== undefined ? parseFloat(discount_value) : existing.discount_value,
+            newProbability,
+            is_lose !== undefined ? (is_lose ? 1 : 0) : existing.is_lose,
+            sort_order !== undefined ? parseInt(sort_order) : existing.sort_order,
+            optionId
+        ]);
+        
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update lucky draw option error:', error);
+        res.status(500).json({ error: '更新抽奖选项失败' });
+    }
+});
+
+app.delete('/api/lucky-draw/admin/options/:id', isAdmin, async (req, res) => {
+    try {
+        const optionId = req.params.id;
+        
+        const result = await runQuery('DELETE FROM lucky_draw_options WHERE id = ?', [optionId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '选项不存在' });
+        }
+        
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete lucky draw option error:', error);
+        res.status(500).json({ error: '删除抽奖选项失败' });
+    }
+});
+
+app.post('/api/lucky-draw/spin', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        
+        const config = await getQuery('SELECT * FROM lucky_draw_config LIMIT 1');
+        if (!config || config.is_active !== 1) {
+            return res.status(400).json({ error: '抽奖活动未开启' });
+        }
+        
+        const userChances = await getOrCreateUserDrawChances(userId);
+        if (userChances.remaining_chances <= 0) {
+            return res.status(400).json({ error: '抽奖机会不足，购物可获得更多抽奖机会' });
+        }
+        
+        const options = await allQuery('SELECT * FROM lucky_draw_options ORDER BY sort_order ASC');
+        if (options.length === 0) {
+            return res.status(400).json({ error: '抽奖选项未配置' });
+        }
+        
+        const totalProbability = options.reduce((sum, opt) => sum + opt.probability, 0);
+        if (totalProbability === 0) {
+            return res.status(400).json({ error: '抽奖概率配置错误' });
+        }
+        
+        let random = Math.random() * 100;
+        let selectedOption = null;
+        let index = 0;
+        let cumulative = 0;
+        
+        for (let i = 0; i < options.length; i++) {
+            cumulative += options[i].probability;
+            if (random < cumulative) {
+                selectedOption = options[i];
+                index = i;
+                break;
+            }
+        }
+        
+        if (!selectedOption) {
+            const loseOptions = options.filter(o => o.is_lose === 1);
+            if (loseOptions.length > 0) {
+                selectedOption = loseOptions[loseOptions.length - 1];
+                index = options.indexOf(selectedOption);
+            } else {
+                selectedOption = options[options.length - 1];
+                index = options.length - 1;
+            }
+        }
+        
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            await runQuery(`
+                UPDATE user_draw_chances 
+                SET remaining_chances = remaining_chances - 1, total_used = total_used + 1, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = ?
+            `, [userId]);
+            
+            const isWinner = selectedOption.is_lose !== 1;
+            const result = await runQuery(`
+                INSERT INTO draw_records (user_id, option_id, is_winner, discount_value, discount_type, is_used)
+                VALUES (?, ?, ?, ?, ?, 0)
+            `, [
+                userId,
+                selectedOption.id,
+                isWinner ? 1 : 0,
+                isWinner ? selectedOption.discount_value : 0,
+                selectedOption.discount_type
+            ]);
+            
+            await runQuery('COMMIT');
+            
+            const updatedChances = await getQuery('SELECT remaining_chances FROM user_draw_chances WHERE user_id = ?', [userId]);
+            
+            res.json({
+                success: true,
+                prize: {
+                    id: selectedOption.id,
+                    name: selectedOption.name,
+                    is_winner: isWinner,
+                    discount_value: selectedOption.discount_value,
+                    discount_type: selectedOption.discount_type
+                },
+                spin_index: index,
+                remaining_chances: updatedChances.remaining_chances
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Spin lucky draw error:', error);
+        res.status(500).json({ error: error.message || '抽奖失败' });
+    }
+});
+
+app.get('/api/lucky-draw/my-prizes', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        
+        const prizes = await allQuery(`
+            SELECT dr.*, ldo.name as prize_name
+            FROM draw_records dr
+            JOIN lucky_draw_options ldo ON dr.option_id = ldo.id
+            WHERE dr.user_id = ? AND dr.is_winner = 1
+            ORDER BY dr.created_at DESC
+        `, [userId]);
+        
+        res.json(prizes);
+    } catch (error) {
+        console.error('Get my prizes error:', error);
+        res.status(500).json({ error: '获取中奖记录失败' });
     }
 });
 

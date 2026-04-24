@@ -63,12 +63,22 @@ async function initDatabase() {
       product_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
+      original_price REAL,
+      discount_record_id INTEGER,
       status TEXT DEFAULT 'unpaid',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
-      FOREIGN KEY (product_id) REFERENCES products(id)
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (discount_record_id) REFERENCES draw_records(id)
     )
   `);
+  
+  try {
+    await runQuery('ALTER TABLE orders ADD COLUMN original_price REAL');
+  } catch (e) {}
+  try {
+    await runQuery('ALTER TABLE orders ADD COLUMN discount_record_id INTEGER');
+  } catch (e) {}
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (
@@ -85,6 +95,60 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS lucky_draw_config (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      is_active INTEGER DEFAULT 0,
+      default_chances INTEGER DEFAULT 3,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS lucky_draw_options (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      discount_type TEXT NOT NULL DEFAULT 'percentage',
+      discount_value REAL NOT NULL,
+      probability INTEGER NOT NULL DEFAULT 10,
+      is_lose INTEGER DEFAULT 0,
+      sort_order INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS user_draw_chances (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      remaining_chances INTEGER DEFAULT 0,
+      total_used INTEGER DEFAULT 0,
+      total_earned INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      UNIQUE(user_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS draw_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      option_id INTEGER NOT NULL,
+      is_winner INTEGER DEFAULT 0,
+      discount_value REAL,
+      discount_type TEXT,
+      is_used INTEGER DEFAULT 0,
+      used_at DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (option_id) REFERENCES lucky_draw_options(id)
+    )
+  `);
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
@@ -92,6 +156,31 @@ async function initDatabase() {
       INSERT INTO users (username, password, balance, is_admin)
       VALUES (?, ?, ?, ?)
     `, ['admin', hashedPassword, 0, 1]);
+  }
+
+  const drawConfig = await getQuery('SELECT * FROM lucky_draw_config');
+  if (!drawConfig) {
+    await runQuery(`
+      INSERT INTO lucky_draw_config (is_active, default_chances)
+      VALUES (1, 3)
+    `);
+  }
+
+  const drawOptions = await getQuery('SELECT COUNT(*) as count FROM lucky_draw_options');
+  if (drawOptions.count === 0) {
+    const defaultOptions = [
+      { name: '9折优惠', discount_type: 'percentage', discount_value: 10, probability: 30, is_lose: 0, sort_order: 1 },
+      { name: '8折优惠', discount_type: 'percentage', discount_value: 20, probability: 20, is_lose: 0, sort_order: 2 },
+      { name: '7折优惠', discount_type: 'percentage', discount_value: 30, probability: 10, is_lose: 0, sort_order: 3 },
+      { name: '5折优惠', discount_type: 'percentage', discount_value: 50, probability: 5, is_lose: 0, sort_order: 4 },
+      { name: '谢谢参与', discount_type: 'none', discount_value: 0, probability: 35, is_lose: 1, sort_order: 5 }
+    ];
+    for (const opt of defaultOptions) {
+      await runQuery(`
+        INSERT INTO lucky_draw_options (name, discount_type, discount_value, probability, is_lose, sort_order)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, [opt.name, opt.discount_type, opt.discount_value, opt.probability, opt.is_lose, opt.sort_order]);
+    }
   }
 
   const sampleProducts = await getQuery('SELECT COUNT(*) as count FROM products');
