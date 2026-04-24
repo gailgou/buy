@@ -1009,6 +1009,506 @@ body {
     border-radius: 3px;
 }
 
+.vip-badge {
+    background: linear-gradient(135deg, #ffd700, #ffaa00);
+    color: #8B4513;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.vip-nav-btn {
+    background: linear-gradient(135deg, #ffd700 0%, #ffaa00 100%);
+    color: #8B4513;
+    font-weight: 600;
+}
+
+.vip-nav-btn:hover {
+    background: linear-gradient(135deg, #ffed4e 0%, #ffc107 100%);
+}
+
+.vip-status-section {
+    margin-bottom: 30px;
+}
+
+.vip-status-section h3 {
+    font-size: 20px;
+    margin-bottom: 15px;
+    color: #1a1a2e;
+}
+
+.current-vip-card {
+    background: white;
+    border-radius: 16px;
+    padding: 25px;
+    border: 3px solid #ffd700;
+    box-shadow: 0 4px 20px rgba(255, 215, 0, 0.15);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.current-vip-info {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+}
+
+.current-vip-icon {
+    width: 60px;
+    height: 60px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+}
+
+.current-vip-details h4 {
+    font-size: 20px;
+    margin-bottom: 8px;
+}
+
+.current-vip-discount {
+    font-size: 14px;
+    color: #e74c3c;
+    font-weight: 600;
+}
+
+.current-vip-expiry {
+    font-size: 13px;
+    color: #7f8c8d;
+    margin-top: 4px;
+}
+
+.vip-cards-section {
+    margin-bottom: 30px;
+}
+
+.vip-cards-section h3 {
+    font-size: 20px;
+    margin-bottom: 15px;
+    color: #1a1a2e;
+}
+
+.vip-note {
+    background: #fff9e6;
+    color: #b8860b;
+    padding: 12px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    margin-bottom: 20px;
+}
+
+.vip-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 25px;
+}
+
+.vip-card {
+    background: white;
+    border-radius: 16px;
+    border: 3px solid #eee;
+    overflow: hidden;
+    transition: all 0.3s ease;
+}
+
+.vip-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.15);
+}
+
+.vip-card-header {
+    padding: 20px;
+    color: white;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.vip-card-icon {
+    font-size: 32px;
+}
+
+.vip-card-name {
+    font-size: 20px;
+    font-weight: 700;
+}
+
+.vip-card-body {
+    padding: 25px;
+}
+
+.vip-discount-badge {
+    display: inline-block;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 15px;
+}
+
+.vip-card-desc {
+    font-size: 14px;
+    color: #666;
+    margin-bottom: 20px;
+    line-height: 1.6;
+}
+
+.vip-price-section {
+    display: flex;
+    gap: 15px;
+    margin-bottom: 20px;
+}
+
+.price-option {
+    flex: 1;
+    padding: 15px;
+    background: #f8f9fa;
+    border-radius: 10px;
+    text-align: center;
+    border: 2px solid transparent;
+    transition: all 0.3s;
+}
+
+.price-option.featured {
+    background: linear-gradient(135deg, #fff9e6, #ffecb3);
+    border-color: #ffd700;
+}
+
+.vip-price-section-selectable {
+    display: flex;
+    gap: 15px;
+    margin-bottom: 20px;
+}
+
+.price-option-selectable {
+    flex: 1;
+    padding: 15px;
+    background: #f8f9fa;
+    border-radius: 10px;
+    text-align: center;
+    border: 2px solid transparent;
+    transition: all 0.3s;
+    cursor: pointer;
+}
+
+.price-option-selectable:hover {
+    border-color: #667eea;
+}
+
+.price-option-selectable.selected {
+    border-color: #667eea;
+    background: rgba(102, 126, 234, 0.05);
+}
+
+.price-option-selectable.featured-selected {
+    background: linear-gradient(135deg, #fff9e6, #ffecb3);
+    border-color: #ffd700;
+}
+
+.price-option-selectable.featured-selected.selected {
+    border-color: #667eea;
+    background: linear-gradient(135deg, #fff9e6, #ffecb3);
+}
+
+.price-label {
+    font-size: 12px;
+    color: #666;
+    display: block;
+    margin-bottom: 5px;
+}
+
+.price-value {
+    font-size: 22px;
+    font-weight: 700;
+    color: #e74c3c;
+}
+
+.price-saved {
+    font-size: 11px;
+    color: #27ae60;
+    font-weight: 600;
+    display: block;
+    margin-top: 5px;
+}
+
+.vip-card-actions {
+    margin-top: 10px;
+}
+
+.vip-history-section {
+    margin-top: 30px;
+}
+
+.vip-history-section h3 {
+    font-size: 20px;
+    margin-bottom: 15px;
+    color: #1a1a2e;
+}
+
+.vip-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.vip-history-item {
+    background: white;
+    border-radius: 12px;
+    padding: 20px;
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.vip-history-item.active {
+    border-left: 4px solid #27ae60;
+}
+
+.vip-history-item.expired {
+    opacity: 0.7;
+    border-left: 4px solid #95a5a6;
+}
+
+.history-vip-icon {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    flex-shrink: 0;
+}
+
+.history-vip-info {
+    flex: 1;
+}
+
+.history-vip-info h5 {
+    font-size: 16px;
+    margin-bottom: 5px;
+}
+
+.history-vip-info p {
+    font-size: 13px;
+    color: #666;
+    margin-bottom: 3px;
+}
+
+.original-price {
+    text-decoration: line-through;
+    color: #999;
+    margin-left: 8px;
+}
+
+.history-status {
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.history-status.active {
+    background: #d4edda;
+    color: #155724;
+}
+
+.history-status.expired {
+    background: #f8f9fa;
+    color: #6c757d;
+}
+
+.vip-purchase-details {
+    background: #f8f9fa;
+    border-radius: 12px;
+    padding: 15px;
+    margin-bottom: 20px;
+}
+
+.vip-purchase-card-info {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+}
+
+.purchase-vip-icon {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+}
+
+.purchase-vip-info h4 {
+    font-size: 18px;
+    margin-bottom: 5px;
+}
+
+.purchase-vip-info p {
+    font-size: 13px;
+    color: #666;
+}
+
+.vip-purchase-type {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+.purchase-type-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 15px;
+    background: #f8f9fa;
+    border-radius: 10px;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: all 0.3s;
+}
+
+.purchase-type-option:hover {
+    border-color: #667eea;
+}
+
+.purchase-type-option:has(input:checked) {
+    border-color: #667eea;
+    background: rgba(102, 126, 234, 0.05);
+}
+
+.purchase-type-option input[type="radio"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+}
+
+.type-label {
+    font-weight: 500;
+}
+
+.type-price {
+    margin-left: auto;
+    font-weight: 700;
+    color: #e74c3c;
+}
+
+.admin-tabs {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 20px;
+    border-bottom: 2px solid #e9ecef;
+}
+
+.admin-vip-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.admin-vip-card {
+    background: white;
+    border-radius: 12px;
+    padding: 20px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+}
+
+.admin-vip-header {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+    margin-bottom: 15px;
+}
+
+.admin-vip-icon {
+    width: 45px;
+    height: 45px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+}
+
+.admin-vip-info h4 {
+    font-size: 18px;
+    margin-bottom: 3px;
+}
+
+.admin-vip-level {
+    font-size: 12px;
+    color: #999;
+}
+
+.admin-vip-status {
+    margin-left: auto;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.admin-vip-status.active {
+    background: #d4edda;
+    color: #155724;
+}
+
+.admin-vip-status.inactive {
+    background: #f8f9fa;
+    color: #6c757d;
+}
+
+.admin-vip-details {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 15px;
+    margin-bottom: 15px;
+    padding-top: 15px;
+    border-top: 1px solid #eee;
+}
+
+.detail-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.detail-label {
+    font-size: 12px;
+    color: #999;
+}
+
+.detail-value {
+    font-size: 16px;
+    font-weight: 600;
+    color: #1a1a2e;
+}
+
+.admin-vip-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    padding-top: 15px;
+    border-top: 1px solid #eee;
+}
+
+.btn-success {
+    background: #27ae60;
+    color: white;
+}
+
+.btn-success:hover {
+    background: #219a52;
+}
+
 @media (max-width: 768px) {
     .nav-container {
         flex-direction: column;
@@ -1087,5 +1587,31 @@ body {
     .tab-btn {
         padding: 10px 16px;
         font-size: 14px;
+    }
+
+    .current-vip-card {
+        flex-direction: column;
+        gap: 15px;
+        text-align: center;
+    }
+
+    .current-vip-info {
+        flex-direction: column;
+    }
+
+    .vip-price-section {
+        flex-direction: column;
+    }
+
+    .vip-history-item {
+        flex-wrap: wrap;
+    }
+
+    .history-status {
+        margin-left: auto;
+    }
+
+    .admin-vip-details {
+        grid-template-columns: 1fr 1fr;
     }
 }
