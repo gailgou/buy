@@ -94,6 +94,8 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+    } else if (page === 'cart') {
+        loadCart();
     } else if (page === 'messages') {
         loadMessages();
     } else if (page === 'subscriptions') {
@@ -1206,21 +1208,6 @@ async function quickAddToCart(productId) {
         });
     } else {
         showToast(result.error);
-    }
-}
-
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
-    
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
-    } else if (page === 'cart') {
-        loadCart();
     }
 }
 
