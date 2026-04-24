@@ -304,11 +304,48 @@ async function viewProduct(productId) {
         
         document.getElementById('detail-image').src = product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 300%22><rect fill=%22%23f0f0f0%22 width=%22300%22 height=%22300%22/><text x=%22150%22 y=%22160%22 text-anchor=%22middle%22 fill=%22%23999%22 font-size=%2220%22>暂无图片</text></svg>';
         document.getElementById('detail-name').textContent = product.name;
-        document.getElementById('detail-price').textContent = product.price.toFixed(2);
         document.getElementById('detail-stock').textContent = product.stock;
         document.getElementById('detail-description').textContent = product.description || '暂无描述';
         document.getElementById('purchase-quantity').value = 1;
         document.getElementById('purchase-quantity').max = product.stock;
+        
+        const isPreSale = product.is_pre_sale === 1;
+        const presaleBadge = document.getElementById('presale-badge');
+        const presaleInfo = document.getElementById('presale-info');
+        const presaleTimeline = document.getElementById('presale-timeline');
+        const normalPriceSection = document.getElementById('normal-price-section');
+        
+        if (isPreSale) {
+            presaleBadge.style.display = 'inline-block';
+            presaleInfo.style.display = 'block';
+            presaleTimeline.style.display = 'block';
+            normalPriceSection.style.display = 'none';
+            
+            document.getElementById('detail-deposit').textContent = product.deposit_amount.toFixed(2);
+            document.getElementById('detail-balance').textContent = (product.price - product.deposit_amount).toFixed(2);
+            document.getElementById('detail-total-price').textContent = product.price.toFixed(2);
+            document.getElementById('detail-balance-days').textContent = product.balance_payment_days || 7;
+            document.getElementById('timeline-days').textContent = product.balance_payment_days || 7;
+            document.getElementById('detail-refundable').textContent = product.deposit_refundable === 1 ? '可退' : '不可退';
+            
+            const shippingInfo = document.getElementById('detail-shipping-info');
+            if (product.shipping_date) {
+                shippingInfo.style.display = 'inline-block';
+                document.getElementById('detail-shipping-date').textContent = product.shipping_date;
+            } else {
+                shippingInfo.style.display = 'none';
+            }
+            
+            document.getElementById('purchase-btn-text').textContent = '支付定金';
+            updatePresalePriceSummary();
+        } else {
+            presaleBadge.style.display = 'none';
+            presaleInfo.style.display = 'none';
+            presaleTimeline.style.display = 'none';
+            normalPriceSection.style.display = 'block';
+            document.getElementById('detail-price').textContent = product.price.toFixed(2);
+            document.getElementById('purchase-btn-text').textContent = '立即购买';
+        }
         
         updateTotalPrice();
         
@@ -325,7 +362,33 @@ async function viewProduct(productId) {
         
         showModal('product');
     } catch (error) {
+        console.error('View product error:', error);
         showToast('加载商品详情失败');
+    }
+}
+
+function updatePresalePriceSummary() {
+    const quantity = parseInt(document.getElementById('purchase-quantity').value) || 1;
+    const isPreSale = currentProduct && currentProduct.is_pre_sale === 1;
+    
+    const presaleSummary = document.getElementById('presale-price-summary');
+    const normalTotalSection = document.getElementById('normal-total-section');
+    
+    if (isPreSale && presaleSummary) {
+        presaleSummary.style.display = 'block';
+        normalTotalSection.style.display = 'none';
+        
+        const depositTotal = (currentProduct.deposit_amount * quantity).toFixed(2);
+        const balanceTotal = ((currentProduct.price - currentProduct.deposit_amount) * quantity).toFixed(2);
+        
+        document.getElementById('presale-qty').textContent = quantity;
+        document.getElementById('presale-qty-2').textContent = quantity;
+        document.getElementById('presale-deposit-total').textContent = depositTotal;
+        document.getElementById('presale-balance-total').textContent = balanceTotal;
+        document.getElementById('presale-first-payment').textContent = depositTotal;
+    } else if (normalTotalSection) {
+        normalTotalSection.style.display = 'block';
+        if (presaleSummary) presaleSummary.style.display = 'none';
     }
 }
 
@@ -336,6 +399,7 @@ function changeQuantity(delta) {
     value = Math.max(1, Math.min(value, max));
     input.value = value;
     updateTotalPrice();
+    updatePresalePriceSummary();
 }
 
 function updateTotalPrice() {
@@ -391,19 +455,35 @@ function showCheckoutModal() {
     document.getElementById('checkout-name').textContent = currentProduct.name;
     document.getElementById('checkout-price').textContent = currentProduct.price.toFixed(2);
     document.getElementById('checkout-quantity').textContent = pendingOrder.quantity;
-    document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
+    
+    const isPreSale = pendingOrder.order_type === 'pre_sale';
+    let paymentAmount = pendingOrder.total_price;
+    
+    if (isPreSale) {
+        if (pendingOrder.status === 'deposit_unpaid') {
+            paymentAmount = pendingOrder.deposit_amount;
+            document.getElementById('checkout-total').textContent = `定金: ¥${pendingOrder.deposit_amount.toFixed(2)} (总价: ¥${pendingOrder.total_price.toFixed(2)})`;
+        } else if (pendingOrder.status === 'deposit_paid') {
+            paymentAmount = pendingOrder.balance_amount;
+            document.getElementById('checkout-total').textContent = `尾款: ¥${pendingOrder.balance_amount.toFixed(2)}`;
+        } else {
+            document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
+        }
+    } else {
+        document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
+    }
     
     const balanceRow = document.getElementById('balance-row');
     const payBtn = document.getElementById('pay-btn');
     const rechargeBtn = document.getElementById('recharge-btn');
     
-    if (currentUser.balance >= pendingOrder.total_price) {
+    if (currentUser.balance >= paymentAmount) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
+        const diff = paymentAmount - currentUser.balance;
         document.getElementById('checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -418,7 +498,9 @@ async function payOrder() {
     
     try {
         const response = await fetch(`/api/orders/${pendingOrder.id}/pay`, {
-            method: 'POST'
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
         });
         
         const data = await response.json();
@@ -430,17 +512,19 @@ async function payOrder() {
             loadProducts();
             loadOrders();
             pendingOrder = null;
-            showToast(`付款成功！订单号: ${data.order_id}`);
+            
+            let message = `付款成功！订单号: ${data.order_id}`;
+            if (data.is_pre_sale) {
+                if (data.status === 'deposit_paid') {
+                    message = `定金支付成功！请在尾款截止前支付尾款。订单号: ${data.order_id}`;
+                } else if (data.status === 'paid') {
+                    message = `尾款支付成功！订单已完成。订单号: ${data.order_id}`;
+                }
+            }
+            showToast(message);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
-                if (currentUser.balance < pendingOrder.total_price) {
-                    const diff = pendingOrder.total_price - currentUser.balance;
-                    document.getElementById('checkout-diff').textContent = diff.toFixed(2);
-                    document.getElementById('balance-row').style.display = 'flex';
-                    document.getElementById('pay-btn').style.display = 'none';
-                    document.getElementById('recharge-btn').style.display = 'inline-block';
-                }
             } else {
                 showToast(data.error || '付款失败');
             }
@@ -496,8 +580,44 @@ function renderOrders(orders) {
         return;
     }
     
-    container.innerHTML = orders.map(order => `
-        <div class="order-card">
+    const statusMap = {
+        'unpaid': { text: '未付款', class: 'unpaid' },
+        'paid': { text: '已付款', class: 'paid' },
+        'deposit_unpaid': { text: '定金未付', class: 'deposit-unpaid' },
+        'deposit_paid': { text: '定金已付，待付尾款', class: 'deposit-paid' },
+        'balance_unpaid': { text: '待付尾款', class: 'balance-unpaid' },
+        'closed': { text: '已关闭', class: 'closed' }
+    };
+    
+    container.innerHTML = orders.map(order => {
+        const isPreSale = order.order_type === 'pre_sale';
+        const statusInfo = statusMap[order.status] || { text: order.status, class: 'unknown' };
+        
+        let paymentButton = '';
+        if (order.status === 'unpaid') {
+            paymentButton = `<button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price}, '${order.order_type}')">去付款</button>`;
+        } else if (isPreSale && order.status === 'deposit_unpaid') {
+            paymentButton = `<button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price}, '${order.order_type}', ${order.deposit_amount}, ${order.balance_amount}, ${order.deposit_paid})">支付定金</button>`;
+        } else if (isPreSale && order.status === 'deposit_paid') {
+            paymentButton = `<button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price}, '${order.order_type}', ${order.deposit_amount}, ${order.balance_amount}, ${order.deposit_paid})">支付尾款</button>`;
+        }
+        
+        let extraInfo = '';
+        if (isPreSale) {
+            extraInfo = `
+                <p class="order-presale-info">
+                    定金: ¥${order.deposit_amount.toFixed(2)} | 
+                    尾款: ¥${order.balance_amount.toFixed(2)}
+                    ${order.balance_deadline ? `<br>尾款截止: ${new Date(order.balance_deadline).toLocaleString('zh-CN')}` : ''}
+                </p>
+            `;
+        }
+        
+        return `
+        <div class="order-card ${isPreSale ? 'order-presale' : ''}">
+            <div class="order-badge-row">
+                ${isPreSale ? '<span class="presale-badge-small">预售</span>' : ''}
+            </div>
             <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                  alt="${order.product_name}" class="order-image">
             <div class="order-info">
@@ -505,19 +625,16 @@ function renderOrders(orders) {
                 <p>订单号: #${order.id}</p>
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${extraInfo}
             </div>
-            <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
+            <span class="order-status status-${statusInfo.class}">${statusInfo.text}</span>
             <span class="order-total">¥${order.total_price.toFixed(2)}</span>
-            ${order.status === 'unpaid' ? `
-                <div class="order-actions">
-                    <button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price})">去付款</button>
-                </div>
-            ` : ''}
+            ${paymentButton ? `<div class="order-actions">${paymentButton}</div>` : ''}
         </div>
-    `).join('');
+    `}).join('');
 }
 
-async function payOrderFromList(orderId, productId, productName, productPrice, quantity, totalPrice) {
+async function payOrderFromList(orderId, productId, productName, productPrice, quantity, totalPrice, orderType, depositAmount, balanceAmount, depositPaid) {
     if (!currentUser) {
         showToast('请先登录');
         return;
@@ -530,10 +647,16 @@ async function payOrderFromList(orderId, productId, productName, productPrice, q
         document.getElementById('balance-display').textContent = user.balance.toFixed(2);
     }
     
+    const orderStatus = depositPaid ? 'deposit_paid' : 'deposit_unpaid';
+    
     pendingOrder = {
         id: orderId,
         quantity: quantity,
-        total_price: totalPrice
+        total_price: totalPrice,
+        order_type: orderType,
+        deposit_amount: depositAmount,
+        balance_amount: balanceAmount,
+        status: orderStatus
     };
     
     currentProduct = {
@@ -557,6 +680,19 @@ function editProduct(productId) {
             document.getElementById('product-stock').value = product.stock;
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
+            
+            const isPreSale = product.is_pre_sale === 1;
+            document.getElementById('is-pre-sale').checked = isPreSale;
+            if (isPreSale) {
+                document.getElementById('presale-fields').style.display = 'block';
+                document.getElementById('deposit-amount').value = product.deposit_amount || '';
+                document.getElementById('balance-payment-days').value = product.balance_payment_days || 7;
+                document.getElementById('shipping-date').value = product.shipping_date || '';
+                document.getElementById('deposit-refundable').checked = product.deposit_refundable === 1;
+            } else {
+                document.getElementById('presale-fields').style.display = 'none';
+            }
+            
             document.getElementById('add-product-title').textContent = '编辑商品';
             showModal('add-product');
         })
@@ -570,8 +706,28 @@ function clearProductForm() {
     document.getElementById('product-stock').value = '';
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
+    document.getElementById('is-pre-sale').checked = false;
+    document.getElementById('deposit-amount').value = '';
+    document.getElementById('balance-payment-days').value = 7;
+    document.getElementById('shipping-date').value = '';
+    document.getElementById('deposit-refundable').checked = false;
+    document.getElementById('presale-fields').style.display = 'none';
     document.getElementById('add-product-title').textContent = '上架新商品';
     clearPreview();
+}
+
+function togglePreSaleFields() {
+    const checkbox = document.getElementById('is-pre-sale');
+    const fields = document.getElementById('presale-fields');
+    fields.style.display = checkbox.checked ? 'block' : 'none';
+}
+
+function updateDepositMax() {
+    const price = parseFloat(document.getElementById('product-price').value) || 0;
+    const depositInput = document.getElementById('deposit-amount');
+    if (depositInput) {
+        depositInput.max = (price - 0.01).toFixed(2);
+    }
 }
 
 async function handleAddProduct(e) {
@@ -584,6 +740,16 @@ async function handleAddProduct(e) {
     formData.append('stock', document.getElementById('product-stock').value || 0);
     formData.append('price', document.getElementById('product-price').value);
     formData.append('description', document.getElementById('product-description').value || '');
+    
+    const isPreSale = document.getElementById('is-pre-sale').checked;
+    formData.append('is_pre_sale', isPreSale ? 1 : 0);
+    
+    if (isPreSale) {
+        formData.append('deposit_amount', document.getElementById('deposit-amount').value || 0);
+        formData.append('balance_payment_days', document.getElementById('balance-payment-days').value || 7);
+        formData.append('shipping_date', document.getElementById('shipping-date').value || '');
+        formData.append('deposit_refundable', document.getElementById('deposit-refundable').checked ? 1 : 0);
+    }
     
     const imageFile = document.getElementById('product-image-file').files[0];
     const imageUrl = document.getElementById('product-image-url').value;
@@ -1158,4 +1324,183 @@ function showPage(page) {
     } else if (page === 'cart') {
         loadCart();
     }
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tabs .tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-orders-section').style.display = tab === 'orders' ? 'block' : 'none';
+    document.getElementById('admin-statistics-section').style.display = tab === 'statistics' ? 'block' : 'none';
+
+    if (tab === 'orders') {
+        loadAdminOrders();
+    } else if (tab === 'statistics') {
+        loadStatistics();
+    }
+}
+
+async function loadAdminOrders() {
+    try {
+        const orderType = document.getElementById('admin-order-filter').value;
+        const status = document.getElementById('admin-status-filter').value;
+        
+        let url = '/api/admin/orders?';
+        if (orderType) url += `order_type=${orderType}&`;
+        if (status) url += `status=${status}&`;
+        
+        const response = await fetch(url);
+        if (!response.ok) throw new Error('获取订单列表失败');
+        
+        const orders = await response.json();
+        renderAdminOrders(orders);
+    } catch (error) {
+        console.error('Load admin orders error:', error);
+        showToast('获取订单列表失败');
+    }
+}
+
+function renderAdminOrders(orders) {
+    const container = document.getElementById('admin-orders-container');
+    
+    if (orders.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无订单</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const statusMap = {
+        'unpaid': { text: '未付款', class: 'unpaid' },
+        'paid': { text: '已付款', class: 'paid' },
+        'deposit_unpaid': { text: '定金未付', class: 'deposit-unpaid' },
+        'deposit_paid': { text: '定金已付，待付尾款', class: 'deposit-paid' },
+        'balance_unpaid': { text: '待付尾款', class: 'balance-unpaid' },
+        'closed': { text: '已关闭', class: 'closed' }
+    };
+    
+    container.innerHTML = orders.map(order => {
+        const isPreSale = order.order_type === 'pre_sale';
+        const statusInfo = statusMap[order.status] || { text: order.status, class: 'unknown' };
+        
+        let extraInfo = '';
+        if (isPreSale) {
+            extraInfo = `
+                <p class="order-presale-info">
+                    定金: ¥${order.deposit_amount.toFixed(2)} | 
+                    尾款: ¥${order.balance_amount.toFixed(2)}
+                    ${order.balance_deadline ? `<br>尾款截止: ${new Date(order.balance_deadline).toLocaleString('zh-CN')}` : ''}
+                    <br>定金: ${order.deposit_refundable === 1 ? '可退' : '不可退'}
+                </p>
+            `;
+        }
+        
+        return `
+        <div class="order-card ${isPreSale ? 'order-presale' : ''}">
+            <div class="order-badge-row">
+                ${isPreSale ? '<span class="presale-badge-small">预售</span>' : ''}
+                <span style="font-size: 12px; color: #666;">用户: ${order.user_name}</span>
+            </div>
+            <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${order.product_name}" class="order-image">
+            <div class="order-info">
+                <h4>${order.product_name}</h4>
+                <p>订单号: #${order.id}</p>
+                <p>数量: ${order.quantity} 件</p>
+                <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${extraInfo}
+            </div>
+            <span class="order-status status-${statusInfo.class}">${statusInfo.text}</span>
+            <span class="order-total">¥${order.total_price.toFixed(2)}</span>
+        </div>
+    `}).join('');
+}
+
+async function loadStatistics() {
+    try {
+        const response = await fetch('/api/admin/orders/statistics');
+        if (!response.ok) throw new Error('获取统计数据失败');
+        
+        const stats = await response.json();
+        renderStatistics(stats);
+    } catch (error) {
+        console.error('Load statistics error:', error);
+        showToast('获取统计数据失败');
+    }
+}
+
+function renderStatistics(stats) {
+    const container = document.getElementById('statistics-container');
+    const preSale = stats.pre_sale_details || {};
+    
+    container.innerHTML = `
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-value">${stats.total}</div>
+                <div class="stat-label">总订单数</div>
+            </div>
+            <div class="stat-card stat-primary">
+                <div class="stat-value">${stats.pre_sale}</div>
+                <div class="stat-label">预售订单</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-value">${stats.normal}</div>
+                <div class="stat-label">普通订单</div>
+            </div>
+        </div>
+        
+        <div class="stats-grid">
+            <div class="stat-card stat-success">
+                <div class="stat-value">${stats.paid}</div>
+                <div class="stat-label">已完成订单</div>
+            </div>
+            <div class="stat-card stat-warning">
+                <div class="stat-value">${stats.deposit_paid}</div>
+                <div class="stat-label">待付尾款</div>
+            </div>
+            <div class="stat-card stat-danger">
+                <div class="stat-value">${stats.closed}</div>
+                <div class="stat-label">已关闭订单</div>
+            </div>
+        </div>
+        
+        <h3 style="margin-top: 30px; margin-bottom: 15px; color: #333;">预售订单详情</h3>
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-value">${preSale.deposit_paid || 0}</div>
+                <div class="stat-label">定金已付</div>
+            </div>
+            <div class="stat-card stat-success">
+                <div class="stat-value">${preSale.fully_paid || 0}</div>
+                <div class="stat-label">尾款已付（完成）</div>
+            </div>
+            <div class="stat-card stat-danger">
+                <div class="stat-value">${preSale.closed || 0}</div>
+                <div class="stat-label">已关闭</div>
+            </div>
+        </div>
+        
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-value">¥${(preSale.total_deposit || 0).toFixed(2)}</div>
+                <div class="stat-label">已收定金总额</div>
+            </div>
+            <div class="stat-card stat-primary">
+                <div class="stat-value">¥${(preSale.total_revenue || 0).toFixed(2)}</div>
+                <div class="stat-label">预售订单营收</div>
+            </div>
+            <div class="stat-card stat-success">
+                <div class="stat-value">¥${(stats.total_revenue || 0).toFixed(2)}</div>
+                <div class="stat-label">总营收</div>
+            </div>
+        </div>
+    `;
+}
+
+function exportOrders() {
+    window.open('/api/admin/orders/export', '_blank');
 }

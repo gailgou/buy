@@ -85,11 +85,45 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('orders')">订单管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('statistics')">数据统计</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+
+            <div id="admin-products-section" class="admin-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+
+            <div id="admin-orders-section" class="admin-section" style="display: none;">
+                <h2 class="page-title">订单管理</h2>
+                <div class="admin-actions">
+                    <select id="admin-order-filter" onchange="loadAdminOrders()">
+                        <option value="">全部订单</option>
+                        <option value="pre_sale">预售订单</option>
+                        <option value="normal">普通订单</option>
+                    </select>
+                    <select id="admin-status-filter" onchange="loadAdminOrders()">
+                        <option value="">全部状态</option>
+                        <option value="unpaid">未付款</option>
+                        <option value="deposit_unpaid">定金未付</option>
+                        <option value="deposit_paid">定金已付</option>
+                        <option value="paid">已付款</option>
+                        <option value="closed">已关闭</option>
+                    </select>
+                    <button class="btn btn-secondary" onclick="exportOrders()">导出CSV</button>
+                </div>
+                <div id="admin-orders-container" class="orders-container"></div>
+            </div>
+
+            <div id="admin-statistics-section" class="admin-section" style="display: none;">
+                <h2 class="page-title">数据统计</h2>
+                <div id="statistics-container" class="statistics-container"></div>
+            </div>
         </div>
     </div>
 
@@ -162,8 +196,60 @@
             <div class="product-detail">
                 <img id="detail-image" src="" alt="">
                 <div class="product-info">
-                    <h3 id="detail-name"></h3>
-                    <p class="detail-price">¥<span id="detail-price"></span></p>
+                    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 10px;">
+                        <h3 id="detail-name" style="margin: 0;"></h3>
+                        <span id="presale-badge" class="presale-badge" style="display: none;">预售</span>
+                    </div>
+                    <div id="presale-info" style="display: none; background: linear-gradient(135deg, #fff5f5 0%, #ffebee 100%); padding: 15px; border-radius: 8px; margin-bottom: 15px; border-left: 4px solid #e74c3c;">
+                        <div class="form-row" style="margin-bottom: 10px;">
+                            <div style="flex: 1;">
+                                <span style="color: #666; font-size: 13px;">定金</span>
+                                <p style="margin: 5px 0 0 0; font-size: 20px; color: #e74c3c; font-weight: 600;">¥<span id="detail-deposit">0</span></p>
+                            </div>
+                            <div style="flex: 1;">
+                                <span style="color: #666; font-size: 13px;">尾款</span>
+                                <p style="margin: 5px 0 0 0; font-size: 18px; color: #333; font-weight: 500;">¥<span id="detail-balance">0</span></p>
+                            </div>
+                            <div style="flex: 1;">
+                                <span style="color: #666; font-size: 13px;">总价</span>
+                                <p style="margin: 5px 0 0 0; font-size: 20px; color: #e74c3c; font-weight: 600;">¥<span id="detail-total-price">0</span></p>
+                            </div>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 15px; font-size: 13px; color: #666;">
+                            <span>⏰ 尾款支付周期: <strong id="detail-balance-days" style="color: #333;">7</strong> 天</span>
+                            <span id="detail-shipping-info" style="display: none;">📦 预计发货: <strong id="detail-shipping-date" style="color: #333;"></strong></span>
+                            <span id="detail-refund-info">💳 定金: <strong id="detail-refundable" style="color: #333;"></strong></span>
+                        </div>
+                    </div>
+
+                    <div id="presale-timeline" style="display: none; margin-bottom: 15px;">
+                        <h4 style="margin: 0 0 12px 0; font-size: 14px; color: #333;">预售时间轴</h4>
+                        <div class="timeline">
+                            <div class="timeline-item active">
+                                <div class="timeline-dot"></div>
+                                <div class="timeline-content">
+                                    <h5>支付定金</h5>
+                                    <p>下单后立即支付定金</p>
+                                </div>
+                            </div>
+                            <div class="timeline-item">
+                                <div class="timeline-dot"></div>
+                                <div class="timeline-content">
+                                    <h5>支付尾款</h5>
+                                    <p>定金支付后 <span id="timeline-days">7</span> 天内支付尾款</p>
+                                </div>
+                            </div>
+                            <div class="timeline-item">
+                                <div class="timeline-dot"></div>
+                                <div class="timeline-content">
+                                    <h5>发货</h5>
+                                    <p>尾款支付后按约定时间发货</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="detail-price" id="normal-price-section">¥<span id="detail-price"></span></p>
                     <p class="detail-stock">库存: <span id="detail-stock"></span> 件</p>
                     <p class="detail-description" id="detail-description"></p>
                     <div class="purchase-section" id="purchase-section" style="display: none;">
@@ -173,10 +259,26 @@
                             <input type="number" id="purchase-quantity" value="1" min="1">
                             <button type="button" onclick="changeQuantity(1)">+</button>
                         </div>
-                        <p class="total-price">总价: ¥<span id="total-price">0.00</span></p>
+                        <div id="presale-price-summary" style="display: none; padding: 12px; background: #fff5f5; border-radius: 8px; margin: 10px 0;">
+                            <div style="display: flex; justify-content: space-between; font-size: 14px;">
+                                <span>定金 (x<span id="presale-qty">1</span>):</span>
+                                <span style="color: #e74c3c; font-weight: 600;">¥<span id="presale-deposit-total">0</span></span>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; font-size: 14px; margin-top: 5px;">
+                                <span>尾款 (x<span id="presale-qty-2">1</span>):</span>
+                                <span style="color: #333; font-weight: 500;">¥<span id="presale-balance-total">0</span></span>
+                            </div>
+                            <div style="display: flex; justify-content: space-between; font-size: 14px; margin-top: 5px; padding-top: 8px; border-top: 1px dashed #ddd;">
+                                <span style="font-weight: 600;">首次需支付:</span>
+                                <span style="color: #e74c3c; font-size: 18px; font-weight: 700;">¥<span id="presale-first-payment">0</span></span>
+                            </div>
+                        </div>
+                        <p class="total-price" id="normal-total-section">总价: ¥<span id="total-price">0.00</span></p>
                         <div class="purchase-buttons">
                             <button class="btn btn-secondary btn-large" onclick="addToCartFromDetail()">加入购物车</button>
-                            <button class="btn btn-primary btn-large" onclick="createOrder()">立即购买</button>
+                            <button class="btn btn-primary btn-large" onclick="createOrder()">
+                                <span id="purchase-btn-text">立即购买</span>
+                            </button>
                         </div>
                         <p class="login-hint" id="login-hint" style="display: none; color: #666; font-size: 13px; margin-top: 10px;">
                             💡 请先<a href="#" onclick="hideModal('product'); showModal('login');">登录</a>后购买
@@ -263,7 +365,7 @@
     </div>
 
     <div id="add-product-modal" class="modal" style="display: none;">
-        <div class="modal-content">
+        <div class="modal-content modal-large">
             <span class="close-modal" onclick="hideModal('add-product')">&times;</span>
             <h3 id="add-product-title">上架新商品</h3>
             <form id="add-product-form" class="form" enctype="multipart/form-data">
@@ -294,13 +396,50 @@
                     </div>
                     <div class="form-group">
                         <label>商品价格 (¥) *</label>
-                        <input type="number" id="product-price" min="0.01" step="0.01" required>
+                        <input type="number" id="product-price" min="0.01" step="0.01" required onchange="updateDepositMax()">
                     </div>
                 </div>
                 <div class="form-group">
                     <label>商品描述</label>
-                    <textarea id="product-description" rows="4"></textarea>
+                    <textarea id="product-description" rows="3"></textarea>
                 </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label" style="display: inline-flex; align-items: center; gap: 8px; font-weight: 600;">
+                        <input type="checkbox" id="is-pre-sale" onchange="togglePreSaleFields()">
+                        <span>设置为预售商品</span>
+                    </label>
+                </div>
+
+                <div id="presale-fields" style="display: none; background: #f8f9fa; padding: 15px; border-radius: 8px; margin-bottom: 15px;">
+                    <h4 style="margin: 0 0 15px 0; color: #e74c3c;">预售设置</h4>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>定金金额 (¥) *</label>
+                            <input type="number" id="deposit-amount" min="0.01" step="0.01" placeholder="请输入定金金额">
+                            <small style="color: #666;">定金需小于商品价格</small>
+                        </div>
+                        <div class="form-group">
+                            <label>尾款支付周期 (天) *</label>
+                            <input type="number" id="balance-payment-days" min="1" max="30" value="7" placeholder="1-30天">
+                            <small style="color: #666;">用户需在支付定金后X天内支付尾款</small>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>预计发货日期</label>
+                            <input type="date" id="shipping-date">
+                            <small style="color: #666;">可选，商品详情页将展示</small>
+                        </div>
+                        <div class="form-group" style="display: flex; align-items: center; justify-content: center;">
+                            <label class="checkbox-label" style="margin: 0;">
+                                <input type="checkbox" id="deposit-refundable">
+                                <span>定金可退（用户取消订单/尾款超时可退还定金）</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
             </form>
