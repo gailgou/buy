@@ -27,6 +27,7 @@
                         <span id="username-display"></span>
                         <span class="balance-badge">余额: ¥<span id="balance-display">0.00</span></span>
                     </span>
+                    <button class="nav-btn" onclick="showPage('tasks')">任务中心</button>
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
@@ -85,11 +86,68 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <h2 class="page-title">后台管理</h2>
+            <div class="admin-tabs">
+                <button class="tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('tasks')">任务管理</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            
+            <div id="admin-products-section" class="admin-section">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            
+            <div id="admin-tasks-section" class="admin-section" style="display: none;">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-task')">新建任务</button>
+                </div>
+                <div id="admin-tasks-container"></div>
+            </div>
+        </div>
+
+        <div id="tasks-page" class="page" style="display: none;">
+            <h2 class="page-title">任务中心</h2>
+            <div class="tasks-summary">
+                <div class="summary-card">
+                    <span class="summary-label">累计收益</span>
+                    <span class="summary-value" id="total-earned">¥0.00</span>
+                </div>
+                <div class="summary-card">
+                    <button class="btn btn-outline" onclick="showPage('rewards')">查看收益记录</button>
+                </div>
+            </div>
+            
+            <div class="task-tabs">
+                <button class="tab-btn active" onclick="switchTaskTab('daily')">日常任务</button>
+                <button class="tab-btn" onclick="switchTaskTab('period')">周期任务</button>
+                <button class="tab-btn" onclick="switchTaskTab('exclusive')">专属任务</button>
+            </div>
+            
+            <div id="tasks-daily" class="task-section">
+                <div id="daily-tasks-container"></div>
+            </div>
+            
+            <div id="tasks-period" class="task-section" style="display: none;">
+                <div id="period-tasks-container"></div>
+            </div>
+            
+            <div id="tasks-exclusive" class="task-section" style="display: none;">
+                <div id="exclusive-tasks-container"></div>
+            </div>
+        </div>
+
+        <div id="rewards-page" class="page" style="display: none;">
+            <h2 class="page-title">收益台账</h2>
+            <div class="rewards-summary">
+                <div class="summary-card">
+                    <span class="summary-label">累计收益</span>
+                    <span class="summary-value" id="rewards-total-earned">¥0.00</span>
+                </div>
+            </div>
+            <div id="rewards-container"></div>
+            <div id="rewards-pagination" class="pagination" style="display: none;"></div>
         </div>
     </div>
 
@@ -303,6 +361,94 @@
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="add-task-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-task')">&times;</span>
+            <h3 id="add-task-title">新建任务</h3>
+            <form id="add-task-form" class="form">
+                <input type="hidden" id="edit-task-id">
+                <div class="form-group">
+                    <label>任务名称 *</label>
+                    <input type="text" id="task-name" required>
+                </div>
+                <div class="form-group">
+                    <label>任务描述</label>
+                    <textarea id="task-description" rows="3"></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>任务分类 *</label>
+                        <select id="task-category" required onchange="toggleTaskCategoryFields()">
+                            <option value="daily">日常任务</option>
+                            <option value="period">周期任务</option>
+                            <option value="exclusive">专属任务</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>任务类型 *</label>
+                        <select id="task-type" required>
+                            <option value="signin">签到任务</option>
+                            <option value="browse_products">浏览商品数量达标</option>
+                            <option value="order_products">下单商品数量达标</option>
+                            <option value="browse_duration">浏览时长达标</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>奖励金额 (¥) *</label>
+                        <input type="number" id="task-reward" min="0" step="0.01" required>
+                    </div>
+                    <div class="form-group">
+                        <label>目标数量 *</label>
+                        <input type="number" id="task-target-count" min="1" required value="1">
+                    </div>
+                </div>
+                <div id="daily-fields" class="conditional-fields">
+                    <div class="form-group">
+                        <label>刷新间隔（分钟，0表示每日一次）</label>
+                        <input type="number" id="task-refresh-interval" min="0" value="0">
+                        <small class="form-hint">设置10分钟表示每10分钟可做一次，0表示每日只能做一次</small>
+                    </div>
+                </div>
+                <div id="period-fields" class="conditional-fields" style="display: none;">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>有效期开始</label>
+                            <input type="datetime-local" id="task-valid-from">
+                        </div>
+                        <div class="form-group">
+                            <label>有效期结束</label>
+                            <input type="datetime-local" id="task-valid-to">
+                        </div>
+                    </div>
+                </div>
+                <div id="exclusive-fields" class="conditional-fields" style="display: none;">
+                    <div class="form-group">
+                        <label>指定用户ID（多个用逗号分隔）</label>
+                        <input type="text" id="task-target-users" placeholder="例如: 1,2,3">
+                        <small class="form-hint">留空表示所有用户可见</small>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>排序</label>
+                        <input type="number" id="task-sort-order" min="0" value="0">
+                    </div>
+                    <div class="form-group">
+                        <label>状态</label>
+                        <select id="task-is-active">
+                            <option value="1">启用</option>
+                            <option value="0">禁用</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="task-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存任务</button>
             </form>
         </div>
     </div>

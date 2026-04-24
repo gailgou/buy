@@ -19,6 +19,10 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    const taskForm = document.getElementById('add-task-form');
+    if (taskForm) {
+        taskForm.addEventListener('submit', handleAddTask);
+    }
 }
 
 async function checkAuth() {
@@ -1155,7 +1159,491 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        loadAdminTasks();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'tasks') {
+        loadUserTasks();
+        loadRewardsSummary();
+    } else if (page === 'rewards') {
+        loadRewards();
+    }
+}
+
+let currentTaskTab = 'daily';
+let currentAdminTab = 'products';
+let rewardsPage = 1;
+const rewardsPageSize = 20;
+
+function switchAdminTab(tab) {
+    currentAdminTab = tab;
+    document.querySelectorAll('#admin-page .tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-tasks-section').style.display = tab === 'tasks' ? 'block' : 'none';
+    
+    if (tab === 'products') {
+        loadAdminProducts();
+    } else if (tab === 'tasks') {
+        loadAdminTasks();
+    }
+}
+
+function switchTaskTab(tab) {
+    currentTaskTab = tab;
+    document.querySelectorAll('#tasks-page .tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.getElementById('tasks-daily').style.display = tab === 'daily' ? 'block' : 'none';
+    document.getElementById('tasks-period').style.display = tab === 'period' ? 'block' : 'none';
+    document.getElementById('tasks-exclusive').style.display = tab === 'exclusive' ? 'block' : 'none';
+}
+
+function toggleTaskCategoryFields() {
+    const category = document.getElementById('task-category').value;
+    
+    document.getElementById('daily-fields').style.display = category === 'daily' ? 'block' : 'none';
+    document.getElementById('period-fields').style.display = category === 'period' ? 'block' : 'none';
+    document.getElementById('exclusive-fields').style.display = category === 'exclusive' ? 'block' : 'none';
+}
+
+async function loadAdminTasks() {
+    try {
+        const response = await fetch('/api/admin/tasks');
+        if (response.ok) {
+            const tasks = await response.json();
+            renderAdminTasks(tasks);
+        }
+    } catch (error) {
+        console.error('Load admin tasks error:', error);
+    }
+}
+
+function renderAdminTasks(tasks) {
+    const container = document.getElementById('admin-tasks-container');
+    
+    if (!tasks || tasks.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无任务</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const categoryNames = {
+        daily: '日常任务',
+        period: '周期任务',
+        exclusive: '专属任务'
+    };
+    
+    const typeNames = {
+        signin: '签到任务',
+        browse_products: '浏览商品数量',
+        order_products: '下单商品数量',
+        browse_duration: '浏览时长'
+    };
+    
+    container.innerHTML = tasks.map(task => `
+        <div class="admin-task-card">
+            <div class="task-info">
+                <h4>${task.name}</h4>
+                <p class="task-desc">${task.description || '暂无描述'}</p>
+                <div class="task-meta">
+                    <span class="meta-item">分类: ${categoryNames[task.task_category] || task.task_category}</span>
+                    <span class="meta-item">类型: ${typeNames[task.task_type] || task.task_type}</span>
+                    <span class="meta-item">奖励: ¥${task.reward_amount}</span>
+                    <span class="meta-item">目标: ${task.target_count}</span>
+                    <span class="meta-item ${task.is_active ? 'status-active' : 'status-inactive'}">
+                        ${task.is_active ? '启用' : '禁用'}
+                    </span>
+                </div>
+                ${task.task_category === 'daily' && task.refresh_interval > 0 ? 
+                    `<div class="task-meta"><span class="meta-item">刷新间隔: ${task.refresh_interval}分钟</span></div>` : ''}
+                ${task.task_category === 'period' ? 
+                    `<div class="task-meta">
+                        ${task.valid_from ? `<span class="meta-item">开始: ${new Date(task.valid_from).toLocaleString('zh-CN')}</span>` : ''}
+                        ${task.valid_to ? `<span class="meta-item">结束: ${new Date(task.valid_to).toLocaleString('zh-CN')}</span>` : ''}
+                    </div>` : ''}
+            </div>
+            <div class="task-actions">
+                <button class="btn btn-secondary" onclick="editTask(${task.id})">编辑</button>
+                <button class="btn btn-danger" onclick="deleteTask(${task.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function loadUserTasks() {
+    try {
+        const response = await fetch('/api/tasks');
+        if (response.ok) {
+            const tasksByCategory = await response.json();
+            renderUserTasks(tasksByCategory);
+        }
+    } catch (error) {
+        console.error('Load user tasks error:', error);
+    }
+}
+
+function renderUserTasks(tasksByCategory) {
+    const typeIcons = {
+        signin: '📅',
+        browse_products: '👁️',
+        order_products: '🛒',
+        browse_duration: '⏱️'
+    };
+    
+    const typeNames = {
+        signin: '签到任务',
+        browse_products: '浏览商品',
+        order_products: '下单商品',
+        browse_duration: '浏览时长'
+    };
+    
+    const statusLabels = {
+        available: { text: '立即参与', class: 'status-available' },
+        in_progress: { text: '进行中', class: 'status-progress' },
+        completed: { text: '已完成', class: 'status-completed' },
+        claimed: { text: '已领取', class: 'status-claimed' },
+        cooling: { text: '冷却中', class: 'status-cooling' },
+        not_started: { text: '未开始', class: 'status-pending' },
+        expired: { text: '已过期', class: 'status-expired' }
+    };
+    
+    function getTargetLabel(task) {
+        if (task.task_type === 'signin') {
+            return '签到';
+        } else if (task.task_type === 'browse_products') {
+            return `${task.target_count} 个商品`;
+        } else if (task.task_type === 'order_products') {
+            return `${task.target_count} 件商品`;
+        } else if (task.task_type === 'browse_duration') {
+            const minutes = Math.ceil(task.target_count / 60);
+            return `${minutes} 分钟`;
+        }
+        return task.target_count;
+    }
+    
+    function renderTaskList(tasks, containerId) {
+        const container = document.getElementById(containerId);
+        
+        if (!tasks || tasks.length === 0) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="icon">📋</div>
+                    <p>暂无任务</p>
+                </div>
+            `;
+            return;
+        }
+        
+        container.innerHTML = tasks.map(task => {
+            const progress = task.progress || 0;
+            const target = task.target_count || 1;
+            const progressPercent = Math.min(100, (progress / target) * 100);
+            const status = statusLabels[task.display_status] || statusLabels.available;
+            
+            let actionBtn = '';
+            if (task.can_claim) {
+                actionBtn = `<button class="btn btn-primary" onclick="claimTaskReward(${task.id})">领取奖励</button>`;
+            } else if (task.display_status === 'available' && task.task_type === 'signin') {
+                actionBtn = `<button class="btn btn-primary" onclick="userSignIn()">立即签到</button>`;
+            } else if (task.display_status === 'cooling' && task.next_available_time) {
+                const nextTime = new Date(task.next_available_time);
+                actionBtn = `<span class="cooling-text">下次可参与: ${nextTime.toLocaleTimeString('zh-CN')}</span>`;
+            }
+            
+            let progressLabel = '';
+            if (task.task_type === 'browse_duration') {
+                const progressMin = Math.floor(progress / 60);
+                const targetMin = Math.ceil(target / 60);
+                progressLabel = `${progressMin} 分钟 / ${targetMin} 分钟`;
+            } else {
+                progressLabel = `${progress} / ${target}`;
+            }
+            
+            return `
+                <div class="task-card">
+                    <div class="task-header">
+                        <span class="task-icon">${typeIcons[task.task_type] || '📋'}</span>
+                        <div class="task-title">
+                            <h4>${task.name}</h4>
+                            <span class="task-type-tag">${typeNames[task.task_type] || task.task_type}</span>
+                        </div>
+                        <span class="task-reward">+¥${task.reward_amount.toFixed(2)}</span>
+                    </div>
+                    <p class="task-description">${task.description || '完成任务获得奖励'}</p>
+                    <div class="task-progress">
+                        <div class="progress-bar">
+                            <div class="progress-fill" style="width: ${progressPercent}%"></div>
+                        </div>
+                        <span class="progress-text">${progressLabel}</span>
+                    </div>
+                    <div class="task-footer">
+                        <span class="task-status ${status.class}">${status.text}</span>
+                        ${actionBtn}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+    
+    renderTaskList(tasksByCategory.daily, 'daily-tasks-container');
+    renderTaskList(tasksByCategory.period, 'period-tasks-container');
+    renderTaskList(tasksByCategory.exclusive, 'exclusive-tasks-container');
+}
+
+async function loadRewardsSummary() {
+    try {
+        const response = await fetch('/api/tasks/rewards?page=1&pageSize=1');
+        if (response.ok) {
+            const data = await response.json();
+            document.getElementById('total-earned').textContent = `¥${data.total_earned.toFixed(2)}`;
+        }
+    } catch (error) {
+        console.error('Load rewards summary error:', error);
+    }
+}
+
+async function loadRewards(page = 1) {
+    rewardsPage = page;
+    try {
+        const response = await fetch(`/api/tasks/rewards?page=${page}&pageSize=${rewardsPageSize}`);
+        if (response.ok) {
+            const data = await response.json();
+            document.getElementById('rewards-total-earned').textContent = `¥${data.total_earned.toFixed(2)}`;
+            renderRewards(data.rewards, data.pagination);
+        }
+    } catch (error) {
+        console.error('Load rewards error:', error);
+    }
+}
+
+function renderRewards(rewards, pagination) {
+    const container = document.getElementById('rewards-container');
+    const paginationContainer = document.getElementById('rewards-pagination');
+    
+    if (!rewards || rewards.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">💰</div>
+                <p>暂无收益记录</p>
+            </div>
+        `;
+        paginationContainer.style.display = 'none';
+        return;
+    }
+    
+    container.innerHTML = rewards.map(reward => `
+        <div class="reward-card">
+            <div class="reward-info">
+                <span class="reward-icon">🎁</span>
+                <div class="reward-details">
+                    <h4>${reward.task_name}</h4>
+                    <p class="reward-time">${new Date(reward.created_at).toLocaleString('zh-CN')}</p>
+                </div>
+            </div>
+            <span class="reward-amount">+¥${reward.reward_amount.toFixed(2)}</span>
+        </div>
+    `).join('');
+    
+    if (pagination.totalPages > 1) {
+        paginationContainer.style.display = 'flex';
+        let paginationHtml = '';
+        
+        if (pagination.page > 1) {
+            paginationHtml += `<button class="page-btn" onclick="loadRewards(${pagination.page - 1})">上一页</button>`;
+        }
+        
+        paginationHtml += `<span class="page-info">第 ${pagination.page} 页 / 共 ${pagination.totalPages} 页</span>`;
+        
+        if (pagination.page < pagination.totalPages) {
+            paginationHtml += `<button class="page-btn" onclick="loadRewards(${pagination.page + 1})">下一页</button>`;
+        }
+        
+        paginationContainer.innerHTML = paginationHtml;
+    } else {
+        paginationContainer.style.display = 'none';
+    }
+}
+
+async function userSignIn() {
+    try {
+        const response = await fetch('/api/tasks/signin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast('签到成功！');
+            loadUserTasks();
+        } else {
+            showToast(data.error || '签到失败');
+        }
+    } catch (error) {
+        showToast('签到失败，请重试');
+    }
+}
+
+async function claimTaskReward(taskId) {
+    try {
+        const response = await fetch(`/api/tasks/claim/${taskId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.message);
+            currentUser.balance = data.new_balance;
+            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            loadUserTasks();
+            loadRewardsSummary();
+        } else {
+            showToast(data.error || '领取失败');
+        }
+    } catch (error) {
+        showToast('领取失败，请重试');
+    }
+}
+
+async function handleAddTask(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-task-id').value;
+    const category = document.getElementById('task-category').value;
+    
+    const taskData = {
+        name: document.getElementById('task-name').value,
+        description: document.getElementById('task-description').value,
+        task_category: category,
+        task_type: document.getElementById('task-type').value,
+        reward_amount: parseFloat(document.getElementById('task-reward').value) || 0,
+        target_count: parseInt(document.getElementById('task-target-count').value) || 1,
+        refresh_interval: parseInt(document.getElementById('task-refresh-interval').value) || 0,
+        valid_from: document.getElementById('task-valid-from').value || null,
+        valid_to: document.getElementById('task-valid-to').value || null,
+        target_user_ids: document.getElementById('task-target-users').value || null,
+        sort_order: parseInt(document.getElementById('task-sort-order').value) || 0,
+        is_active: parseInt(document.getElementById('task-is-active').value)
+    };
+    
+    if (!taskData.name || !taskData.task_category || !taskData.task_type) {
+        showError('task-error', '请填写必填项');
+        return;
+    }
+    
+    if (taskData.reward_amount < 0) {
+        showError('task-error', '奖励金额不能为负数');
+        return;
+    }
+    
+    try {
+        const url = editId ? `/api/admin/tasks/${editId}` : '/api/admin/tasks';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(taskData)
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-task');
+            clearTaskForm();
+            loadAdminTasks();
+            showToast(editId ? '任务更新成功！' : '任务创建成功！');
+        } else {
+            showError('task-error', data.error || '操作失败');
+        }
+    } catch (error) {
+        showError('task-error', '操作失败，请重试');
+    }
+}
+
+function clearTaskForm() {
+    document.getElementById('edit-task-id').value = '';
+    document.getElementById('task-name').value = '';
+    document.getElementById('task-description').value = '';
+    document.getElementById('task-category').value = 'daily';
+    document.getElementById('task-type').value = 'signin';
+    document.getElementById('task-reward').value = '';
+    document.getElementById('task-target-count').value = '1';
+    document.getElementById('task-refresh-interval').value = '0';
+    document.getElementById('task-valid-from').value = '';
+    document.getElementById('task-valid-to').value = '';
+    document.getElementById('task-target-users').value = '';
+    document.getElementById('task-sort-order').value = '0';
+    document.getElementById('task-is-active').value = '1';
+    document.getElementById('add-task-title').textContent = '新建任务';
+    toggleTaskCategoryFields();
+}
+
+function editTask(taskId) {
+    fetch(`/api/admin/tasks/${taskId}`)
+        .then(response => response.json())
+        .then(task => {
+            document.getElementById('edit-task-id').value = task.id;
+            document.getElementById('task-name').value = task.name;
+            document.getElementById('task-description').value = task.description || '';
+            document.getElementById('task-category').value = task.task_category;
+            document.getElementById('task-type').value = task.task_type;
+            document.getElementById('task-reward').value = task.reward_amount;
+            document.getElementById('task-target-count').value = task.target_count;
+            document.getElementById('task-refresh-interval').value = task.refresh_interval || 0;
+            document.getElementById('task-valid-from').value = task.valid_from ? task.valid_from.slice(0, 16) : '';
+            document.getElementById('task-valid-to').value = task.valid_to ? task.valid_to.slice(0, 16) : '';
+            document.getElementById('task-target-users').value = task.target_user_ids || '';
+            document.getElementById('task-sort-order').value = task.sort_order || 0;
+            document.getElementById('task-is-active').value = task.is_active ? '1' : '0';
+            document.getElementById('add-task-title').textContent = '编辑任务';
+            toggleTaskCategoryFields();
+            showModal('add-task');
+        })
+        .catch(() => showToast('加载任务信息失败'));
+}
+
+async function deleteTask(taskId) {
+    if (!confirm('确定要删除这个任务吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/admin/tasks/${taskId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadAdminTasks();
+            showToast('任务已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function recordBrowseActivity(productId, duration = 0) {
+    if (!currentUser) return;
+    
+    try {
+        await fetch('/api/tasks/browse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+                product_id: productId,
+                duration: duration
+            })
+        });
+    } catch (error) {
+        console.error('Record browse error:', error);
     }
 }
