@@ -390,7 +390,7 @@
                     </div>
                     <div class="form-group">
                         <label>任务类型 *</label>
-                        <select id="task-type" required>
+                        <select id="task-type" required onchange="updateTargetLabel()">
                             <option value="signin">签到任务</option>
                             <option value="browse_products">浏览商品数量达标</option>
                             <option value="order_products">下单商品数量达标</option>
@@ -404,8 +404,9 @@
                         <input type="number" id="task-reward" min="0" step="0.01" required>
                     </div>
                     <div class="form-group">
-                        <label>目标数量 *</label>
+                        <label id="task-target-label">目标数量 *</label>
                         <input type="number" id="task-target-count" min="1" required value="1">
+                        <small id="task-target-hint" class="form-hint" style="display: none;"></small>
                     </div>
                 </div>
                 <div id="daily-fields" class="conditional-fields">
@@ -429,9 +430,9 @@
                 </div>
                 <div id="exclusive-fields" class="conditional-fields" style="display: none;">
                     <div class="form-group">
-                        <label>指定用户ID（多个用逗号分隔）</label>
-                        <input type="text" id="task-target-users" placeholder="例如: 1,2,3">
-                        <small class="form-hint">留空表示所有用户可见</small>
+                        <label>指定用户名（多个用逗号分隔）</label>
+                        <input type="text" id="task-target-users" placeholder="例如: user1,user2,user3">
+                        <small class="form-hint">留空表示所有用户可见，支持用户名或用户ID</small>
                     </div>
                 </div>
                 <div class="form-row">

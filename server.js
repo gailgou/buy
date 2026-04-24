@@ -68,6 +68,32 @@ function isAdmin(req, res, next) {
     res.status(403).json({ error: '需要管理员权限' });
 }
 
+async function resolveUserIds(inputStr) {
+    if (!inputStr || inputStr.trim() === '') {
+        return null;
+    }
+    
+    const items = inputStr.split(',').map(item => item.trim()).filter(item => item);
+    const userIds = new Set();
+    
+    for (const item of items) {
+        if (/^\d+$/.test(item)) {
+            const userId = parseInt(item);
+            const user = await getQuery('SELECT id FROM users WHERE id = ?', [userId]);
+            if (user) {
+                userIds.add(userId);
+            }
+        } else {
+            const user = await getQuery('SELECT id FROM users WHERE username = ?', [item]);
+            if (user) {
+                userIds.add(user.id);
+            }
+        }
+    }
+    
+    return userIds.size > 0 ? Array.from(userIds).join(',') : null;
+}
+
 app.post('/api/register', async (req, res) => {
     const { username, password } = req.body;
     
@@ -922,6 +948,8 @@ app.post('/api/admin/tasks', isAdmin, async (req, res) => {
     }
 
     try {
+        const resolvedUserIds = await resolveUserIds(target_user_ids);
+
         const result = await runQuery(`
             INSERT INTO tasks (
                 name, description, task_category, task_type, reward_amount,
@@ -931,7 +959,7 @@ app.post('/api/admin/tasks', isAdmin, async (req, res) => {
         `, [
             name, description || '', task_category, task_type, parseFloat(reward_amount) || 0,
             parseInt(refresh_interval) || 0, valid_from || null, valid_to || null,
-            target_user_ids || null, parseInt(target_count) || 1,
+            resolvedUserIds, parseInt(target_count) || 1,
             parseInt(sort_order) || 0, is_active === undefined ? 1 : (is_active ? 1 : 0)
         ]);
 
@@ -956,6 +984,11 @@ app.put('/api/admin/tasks/:id', isAdmin, async (req, res) => {
             return res.status(404).json({ error: '任务不存在' });
         }
 
+        let resolvedUserIds = existingTask.target_user_ids;
+        if (target_user_ids !== undefined) {
+            resolvedUserIds = await resolveUserIds(target_user_ids);
+        }
+
         await runQuery(`
             UPDATE tasks SET 
                 name = ?, description = ?, task_category = ?, task_type = ?, 
@@ -972,7 +1005,7 @@ app.put('/api/admin/tasks/:id', isAdmin, async (req, res) => {
             refresh_interval !== undefined ? parseInt(refresh_interval) : existingTask.refresh_interval,
             valid_from !== undefined ? valid_from : existingTask.valid_from,
             valid_to !== undefined ? valid_to : existingTask.valid_to,
-            target_user_ids !== undefined ? target_user_ids : existingTask.target_user_ids,
+            resolvedUserIds,
             target_count !== undefined ? parseInt(target_count) : existingTask.target_count,
             sort_order !== undefined ? parseInt(sort_order) : existingTask.sort_order,
             is_active !== undefined ? (is_active ? 1 : 0) : existingTask.is_active,

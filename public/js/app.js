@@ -322,6 +322,7 @@ async function viewProduct(productId) {
         if (currentUser) {
             purchaseSection.style.display = 'block';
             loginHint.style.display = 'none';
+            await recordBrowseActivity(productId);
         } else {
             purchaseSection.style.display = 'block';
             loginHint.style.display = 'block';
@@ -1208,6 +1209,33 @@ function toggleTaskCategoryFields() {
     document.getElementById('exclusive-fields').style.display = category === 'exclusive' ? 'block' : 'none';
 }
 
+function updateTargetLabel() {
+    const taskType = document.getElementById('task-type').value;
+    const label = document.getElementById('task-target-label');
+    const hint = document.getElementById('task-target-hint');
+    
+    if (taskType === 'browse_duration') {
+        label.textContent = '目标时长（秒）*';
+        hint.textContent = '例如：设置60表示需要累计浏览60秒';
+        hint.style.display = 'block';
+    } else if (taskType === 'signin') {
+        label.textContent = '目标数量 *';
+        hint.textContent = '签到任务通常设为1';
+        hint.style.display = 'block';
+    } else if (taskType === 'browse_products') {
+        label.textContent = '目标数量（个）*';
+        hint.textContent = '需要浏览的商品数量';
+        hint.style.display = 'block';
+    } else if (taskType === 'order_products') {
+        label.textContent = '目标数量（件）*';
+        hint.textContent = '需要下单购买的商品件数';
+        hint.style.display = 'block';
+    } else {
+        label.textContent = '目标数量 *';
+        hint.style.display = 'none';
+    }
+}
+
 async function loadAdminTasks() {
     try {
         const response = await fetch('/api/admin/tasks');
@@ -1351,6 +1379,14 @@ function renderUserTasks(tasksByCategory) {
                 actionBtn = `<button class="btn btn-primary" onclick="claimTaskReward(${task.id})">领取奖励</button>`;
             } else if (task.display_status === 'available' && task.task_type === 'signin') {
                 actionBtn = `<button class="btn btn-primary" onclick="userSignIn()">立即签到</button>`;
+            } else if (task.display_status === 'available' && (task.task_type === 'browse_products' || task.task_type === 'browse_duration')) {
+                actionBtn = `<button class="btn btn-secondary" onclick="showPage('shop')">去浏览商品</button>`;
+            } else if (task.display_status === 'available' && task.task_type === 'order_products') {
+                actionBtn = `<button class="btn btn-secondary" onclick="showPage('shop')">去下单</button>`;
+            } else if (task.display_status === 'in_progress' && (task.task_type === 'browse_products' || task.task_type === 'browse_duration')) {
+                actionBtn = `<button class="btn btn-secondary" onclick="showPage('shop')">继续浏览</button>`;
+            } else if (task.display_status === 'in_progress' && task.task_type === 'order_products') {
+                actionBtn = `<button class="btn btn-secondary" onclick="showPage('shop')">继续下单</button>`;
             } else if (task.display_status === 'cooling' && task.next_available_time) {
                 const nextTime = new Date(task.next_available_time);
                 actionBtn = `<span class="cooling-text">下次可参与: ${nextTime.toLocaleTimeString('zh-CN')}</span>`;
