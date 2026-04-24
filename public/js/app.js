@@ -686,9 +686,20 @@ function editProduct(productId) {
             if (isPreSale) {
                 document.getElementById('presale-fields').style.display = 'block';
                 document.getElementById('deposit-amount').value = product.deposit_amount || '';
+                document.getElementById('max-sale-quantity').value = product.max_sale_quantity || 0;
+                document.getElementById('balance-period-unit').value = product.balance_period_unit || 'days';
+                document.getElementById('balance-period-value').value = product.balance_period_value || 7;
                 document.getElementById('balance-payment-days').value = product.balance_payment_days || 7;
                 document.getElementById('shipping-date').value = product.shipping_date || '';
                 document.getElementById('deposit-refundable').checked = product.deposit_refundable === 1;
+                
+                if (product.balance_start_date) {
+                    const startDate = new Date(product.balance_start_date);
+                    const localStr = startDate.toISOString().slice(0, 16);
+                    document.getElementById('balance-start-date').value = localStr;
+                } else {
+                    document.getElementById('balance-start-date').value = '';
+                }
             } else {
                 document.getElementById('presale-fields').style.display = 'none';
             }
@@ -708,7 +719,11 @@ function clearProductForm() {
     document.getElementById('product-description').value = '';
     document.getElementById('is-pre-sale').checked = false;
     document.getElementById('deposit-amount').value = '';
+    document.getElementById('max-sale-quantity').value = 0;
+    document.getElementById('balance-period-unit').value = 'days';
+    document.getElementById('balance-period-value').value = 7;
     document.getElementById('balance-payment-days').value = 7;
+    document.getElementById('balance-start-date').value = '';
     document.getElementById('shipping-date').value = '';
     document.getElementById('deposit-refundable').checked = false;
     document.getElementById('presale-fields').style.display = 'none';
@@ -746,7 +761,11 @@ async function handleAddProduct(e) {
     
     if (isPreSale) {
         formData.append('deposit_amount', document.getElementById('deposit-amount').value || 0);
+        formData.append('max_sale_quantity', document.getElementById('max-sale-quantity').value || 0);
+        formData.append('balance_period_unit', document.getElementById('balance-period-unit').value || 'days');
+        formData.append('balance_period_value', document.getElementById('balance-period-value').value || 7);
         formData.append('balance_payment_days', document.getElementById('balance-payment-days').value || 7);
+        formData.append('balance_start_date', document.getElementById('balance-start-date').value || '');
         formData.append('shipping_date', document.getElementById('shipping-date').value || '');
         formData.append('deposit_refundable', document.getElementById('deposit-refundable').checked ? 1 : 0);
     }

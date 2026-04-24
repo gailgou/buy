@@ -420,21 +420,39 @@
                             <small style="color: #666;">定金需小于商品价格</small>
                         </div>
                         <div class="form-group">
-                            <label>尾款支付周期 (天) *</label>
-                            <input type="number" id="balance-payment-days" min="1" max="30" value="7" placeholder="1-30天">
-                            <small style="color: #666;">用户需在支付定金后X天内支付尾款</small>
+                            <label>最大售卖量</label>
+                            <input type="number" id="max-sale-quantity" min="0" placeholder="0表示不限制">
+                            <small style="color: #666;">预售商品独立于库存的售卖上限</small>
                         </div>
                     </div>
                     <div class="form-row">
+                        <div class="form-group">
+                            <label>尾款开始支付日期</label>
+                            <input type="datetime-local" id="balance-start-date">
+                            <small style="color: #666;">可选，不填则支付定金后立即开始</small>
+                        </div>
                         <div class="form-group">
                             <label>预计发货日期</label>
                             <input type="date" id="shipping-date">
                             <small style="color: #666;">可选，商品详情页将展示</small>
                         </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>尾款支付周期</label>
+                            <div style="display: flex; gap: 10px; align-items: center;">
+                                <select id="balance-period-unit" style="flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px;">
+                                    <option value="days">天</option>
+                                    <option value="minutes">分钟</option>
+                                </select>
+                                <input type="number" id="balance-period-value" min="1" value="7" placeholder="周期值" style="flex: 1;">
+                            </div>
+                            <small style="color: #666;">用户需在周期内支付尾款</small>
+                        </div>
                         <div class="form-group" style="display: flex; align-items: center; justify-content: center;">
                             <label class="checkbox-label" style="margin: 0;">
                                 <input type="checkbox" id="deposit-refundable">
-                                <span>定金可退（用户取消订单/尾款超时可退还定金）</span>
+                                <span>定金可退</span>
                             </label>
                         </div>
                     </div>

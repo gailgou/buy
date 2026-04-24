@@ -57,9 +57,26 @@ async function initDatabase() {
       balance_payment_days INTEGER DEFAULT 7,
       shipping_date TEXT,
       deposit_refundable INTEGER DEFAULT 0,
+      max_sale_quantity INTEGER DEFAULT 0,
+      balance_start_date TEXT,
+      balance_period_unit TEXT DEFAULT 'days',
+      balance_period_value INTEGER DEFAULT 7,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  try {
+    await runQuery('ALTER TABLE products ADD COLUMN max_sale_quantity INTEGER DEFAULT 0');
+  } catch (e) {}
+  try {
+    await runQuery('ALTER TABLE products ADD COLUMN balance_start_date TEXT');
+  } catch (e) {}
+  try {
+    await runQuery('ALTER TABLE products ADD COLUMN balance_period_unit TEXT DEFAULT "days"');
+  } catch (e) {}
+  try {
+    await runQuery('ALTER TABLE products ADD COLUMN balance_period_value INTEGER DEFAULT 7');
+  } catch (e) {}
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS orders (
@@ -75,6 +92,7 @@ async function initDatabase() {
       deposit_paid INTEGER DEFAULT 0,
       balance_paid INTEGER DEFAULT 0,
       balance_deadline DATETIME,
+      balance_start_time DATETIME,
       deposit_refundable INTEGER DEFAULT 0,
       shipping_date TEXT,
       closed_at DATETIME,
@@ -83,6 +101,10 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
   `);
+
+  try {
+    await runQuery('ALTER TABLE orders ADD COLUMN balance_start_time DATETIME');
+  } catch (e) {}
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS cart (

@@ -187,7 +187,9 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
     const { 
         name, image_url, stock, price, description,
         is_pre_sale, deposit_amount, balance_payment_days,
-        shipping_date, deposit_refundable
+        shipping_date, deposit_refundable,
+        max_sale_quantity, balance_start_date,
+        balance_period_unit, balance_period_value
     } = req.body;
     
     if (!name || !price || price <= 0) {
@@ -199,9 +201,18 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
         if (depositAmt <= 0 || depositAmt >= parseFloat(price)) {
             return res.status(400).json({ error: '预售商品定金金额必须大于0且小于商品价格' });
         }
-        const balanceDays = parseInt(balance_payment_days) || 7;
-        if (balanceDays < 1 || balanceDays > 30) {
-            return res.status(400).json({ error: '尾款支付周期需在1-30天之间' });
+        
+        const periodUnit = balance_period_unit || 'days';
+        const periodValue = parseInt(balance_period_value) || 7;
+        
+        if (periodUnit === 'days') {
+            if (periodValue < 1 || periodValue > 30) {
+                return res.status(400).json({ error: '尾款支付周期（天）需在1-30天之间' });
+            }
+        } else if (periodUnit === 'minutes') {
+            if (periodValue < 1 || periodValue > 43200) {
+                return res.status(400).json({ error: '尾款支付周期（分钟）需在1-43200分钟之间（最多30天）' });
+            }
         }
     }
 
@@ -212,15 +223,21 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
         }
 
         const result = await runQuery(`
-            INSERT INTO products (name, image, stock, price, description, is_pre_sale, deposit_amount, balance_payment_days, shipping_date, deposit_refundable)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO products (name, image, stock, price, description, is_pre_sale, 
+                deposit_amount, balance_payment_days, shipping_date, deposit_refundable,
+                max_sale_quantity, balance_start_date, balance_period_unit, balance_period_value)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
             name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '',
             is_pre_sale ? 1 : 0,
             parseFloat(deposit_amount) || 0,
             parseInt(balance_payment_days) || 7,
             shipping_date || '',
-            deposit_refundable ? 1 : 0
+            deposit_refundable ? 1 : 0,
+            parseInt(max_sale_quantity) || 0,
+            balance_start_date || '',
+            balance_period_unit || 'days',
+            parseInt(balance_period_value) || 7
         ]);
 
         res.json({ success: true, product_id: result.lastID });
@@ -234,7 +251,9 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
     const { 
         name, image_url, stock, price, description,
         is_pre_sale, deposit_amount, balance_payment_days,
-        shipping_date, deposit_refundable
+        shipping_date, deposit_refundable,
+        max_sale_quantity, balance_start_date,
+        balance_period_unit, balance_period_value
     } = req.body;
     const productId = req.params.id;
 
@@ -255,10 +274,12 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
             UPDATE products 
             SET name = ?, image = ?, stock = ?, price = ?, description = ?,
                 is_pre_sale = ?, deposit_amount = ?, balance_payment_days = ?,
-                shipping_date = ?, deposit_refundable = ?
+                shipping_date = ?, deposit_refundable = ?,
+                max_sale_quantity = ?, balance_start_date = ?,
+                balance_period_unit = ?, balance_period_value = ?
             WHERE id = ?
         `, [
-            name || existingProduct.name,
+            name !== undefined ? name : existingProduct.name,
             imagePath,
             stock !== undefined ? parseInt(stock) : existingProduct.stock,
             price !== undefined ? parseFloat(price) : existingProduct.price,
@@ -268,11 +289,16 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
             balance_payment_days !== undefined ? parseInt(balance_payment_days) : existingProduct.balance_payment_days,
             shipping_date !== undefined ? shipping_date : existingProduct.shipping_date,
             deposit_refundable !== undefined ? (deposit_refundable ? 1 : 0) : existingProduct.deposit_refundable,
+            max_sale_quantity !== undefined ? parseInt(max_sale_quantity) : existingProduct.max_sale_quantity,
+            balance_start_date !== undefined ? balance_start_date : existingProduct.balance_start_date,
+            balance_period_unit !== undefined ? balance_period_unit : existingProduct.balance_period_unit,
+            balance_period_value !== undefined ? parseInt(balance_period_value) : existingProduct.balance_period_value,
             productId
         ]);
 
         res.json({ success: true });
     } catch (error) {
+        console.error('Update product error:', error);
         res.status(500).json({ error: '更新商品失败' });
     }
 });
@@ -320,29 +346,67 @@ app.post('/api/orders/create', isAuthenticated, async (req, res) => {
             return res.status(404).json({ error: '商品不存在' });
         }
 
-        if (product.stock < quantity) {
-            return res.status(400).json({ error: '库存不足' });
+        const isPreSale = product.is_pre_sale === 1;
+        
+        if (isPreSale) {
+            const maxSaleQuantity = product.max_sale_quantity || 0;
+            if (maxSaleQuantity > 0) {
+                const soldQuantityResult = await getQuery(`
+                    SELECT COALESCE(SUM(quantity), 0) as sold
+                    FROM orders 
+                    WHERE product_id = ? 
+                    AND order_type = 'pre_sale'
+                    AND status IN ('deposit_unpaid', 'deposit_paid', 'paid')
+                `, [product_id]);
+                const soldQuantity = soldQuantityResult.sold || 0;
+                
+                if (soldQuantity + quantity > maxSaleQuantity) {
+                    return res.status(400).json({ 
+                        error: '预售商品数量超出限制',
+                        available: maxSaleQuantity - soldQuantity
+                    });
+                }
+            }
+        } else {
+            if (product.stock < quantity) {
+                return res.status(400).json({ error: '库存不足' });
+            }
         }
 
         const totalPrice = product.price * quantity;
-        const isPreSale = product.is_pre_sale === 1;
         
         let result;
         if (isPreSale) {
             const depositAmount = product.deposit_amount * quantity;
             const balanceAmount = totalPrice - depositAmount;
-            const balanceDays = product.balance_payment_days || 7;
-            const balanceDeadline = new Date(Date.now() + balanceDays * 24 * 60 * 60 * 1000).toISOString();
+            
+            const periodUnit = product.balance_period_unit || 'days';
+            const periodValue = product.balance_period_value || 7;
+            
+            let balanceStartTime = null;
+            let balanceDeadline = null;
+            
+            if (product.balance_start_date) {
+                balanceStartTime = new Date(product.balance_start_date).toISOString();
+            } else {
+                balanceStartTime = new Date().toISOString();
+            }
+            
+            if (periodUnit === 'minutes') {
+                balanceDeadline = new Date(new Date(balanceStartTime).getTime() + periodValue * 60 * 1000).toISOString();
+            } else {
+                balanceDeadline = new Date(new Date(balanceStartTime).getTime() + periodValue * 24 * 60 * 60 * 1000).toISOString();
+            }
             
             result = await runQuery(`
                 INSERT INTO orders (user_id, product_id, quantity, total_price, status, 
                     order_type, deposit_amount, balance_amount, deposit_refundable, 
-                    shipping_date, balance_deadline)
-                VALUES (?, ?, ?, ?, 'deposit_unpaid', 'pre_sale', ?, ?, ?, ?, ?)
+                    shipping_date, balance_deadline, balance_start_time)
+                VALUES (?, ?, ?, ?, 'deposit_unpaid', 'pre_sale', ?, ?, ?, ?, ?, ?)
             `, [
                 req.session.userId, product_id, quantity, totalPrice,
                 depositAmount, balanceAmount, product.deposit_refundable,
-                product.shipping_date, balanceDeadline
+                product.shipping_date, balanceDeadline, balanceStartTime
             ]);
         } else {
             result = await runQuery(`
