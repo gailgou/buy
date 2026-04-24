@@ -23,6 +23,9 @@
                     <button class="nav-btn" id="register-btn" onclick="showModal('register')">注册</button>
                 </div>
                 <div id="logged-in-menu" class="logged-in-menu" style="display: none;">
+                    <button class="nav-btn notification-btn" onclick="toggleNotificationPanel()">
+                        🔔 <span id="notification-badge" class="notification-badge" style="display: none;">0</span>
+                    </button>
                     <span class="user-info">
                         <span id="username-display"></span>
                         <span class="balance-badge">余额: ¥<span id="balance-display">0.00</span></span>
@@ -36,6 +39,19 @@
         </div>
     </nav>
 
+    <div class="notification-panel" id="notification-panel" style="display: none;">
+        <div class="notification-header">
+            <h4>消息中心</h4>
+            <button class="btn btn-secondary btn-small" onclick="markAllAsRead()">全部已读</button>
+        </div>
+        <div class="notification-list" id="notification-list">
+            <div class="empty-notification">暂无消息</div>
+        </div>
+        <div class="notification-footer">
+            <button class="btn btn-primary btn-small" onclick="showPage('messages'); hideNotificationPanel()">查看全部消息</button>
+        </div>
+    </div>
+
     <div class="container">
         <div id="shop-page" class="page">
             <h2 class="page-title">精选商品</h2>
@@ -43,6 +59,20 @@
                 <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
             </div>
             <div id="products-grid" class="products-grid"></div>
+        </div>
+
+        <div id="messages-page" class="page" style="display: none;">
+            <h2 class="page-title">消息中心</h2>
+            <div class="messages-tabs">
+                <button class="tab-btn active" onclick="switchMessageTab('all')">全部消息</button>
+                <button class="tab-btn" onclick="switchMessageTab('unread')">未读消息</button>
+            </div>
+            <div id="messages-container"></div>
+        </div>
+
+        <div id="subscriptions-page" class="page" style="display: none;">
+            <h2 class="page-title">到货订阅</h2>
+            <div id="subscriptions-container"></div>
         </div>
 
         <div id="orders-page" class="page" style="display: none;">
@@ -182,6 +212,18 @@
                             💡 请先<a href="#" onclick="hideModal('product'); showModal('login');">登录</a>后购买
                         </p>
                     </div>
+                    <div class="subscription-section" id="subscription-section" style="display: none;">
+                        <div class="out-of-stock-notice">
+                            <span class="out-of-stock-icon">🔔</span>
+                            <p>该商品暂时缺货</p>
+                        </div>
+                        <div class="subscription-buttons">
+                            <button class="btn btn-primary btn-large" id="subscribe-btn" onclick="toggleSubscription()">订阅到货通知</button>
+                        </div>
+                        <p class="subscription-hint" id="subscription-hint" style="display: none; color: #666; font-size: 13px; margin-top: 10px;">
+                            💡 请先<a href="#" onclick="hideModal('product'); showModal('login');">登录</a>后订阅
+                        </p>
+                    </div>
                 </div>
             </div>
         </div>
@@ -295,6 +337,13 @@
                     <div class="form-group">
                         <label>商品价格 (¥) *</label>
                         <input type="number" id="product-price" min="0.01" step="0.01" required>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>库存预警阈值</label>
+                        <input type="number" id="stock-alert-threshold" min="0" value="10" placeholder="默认10">
+                        <small style="color: #666; font-size: 12px;">当库存低于此值时，系统将自动发送预警提醒</small>
                     </div>
                 </div>
                 <div class="form-group">
