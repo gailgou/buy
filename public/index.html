@@ -15,6 +15,9 @@
             </div>
             <div class="nav-links">
                 <button class="nav-btn" onclick="showPage('shop')">商品列表</button>
+                <button class="nav-btn lottery-btn" id="lottery-nav-btn" onclick="initLotteryModal()" style="display: none;">
+                    🎰 抽奖
+                </button>
                 <button class="nav-btn cart-btn" onclick="showPage('cart')">
                     购物车 <span id="cart-count" class="cart-badge">0</span>
                 </button>
@@ -85,11 +88,52 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="admin-tab-btn active" onclick="showAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn" onclick="showAdminTab('lottery')">抽奖配置</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            <div id="admin-products-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+        </div>
+
+        <div id="admin-lottery-page" class="page" style="display: none;">
+            <div class="admin-tabs">
+                <button class="admin-tab-btn" onclick="showAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn active" onclick="showAdminTab('lottery')">抽奖配置</button>
+            </div>
+            <div class="admin-section">
+                <div class="section-header">
+                    <h3>活动设置</h3>
+                </div>
+                <div class="config-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="lottery-active">
+                                <span>启用抽奖活动</span>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>默认抽奖机会</label>
+                        <input type="number" id="lottery-default-chances" min="0" value="3">
+                    </div>
+                    <button class="btn btn-primary" onclick="saveLotteryConfig()">保存设置</button>
+                </div>
+            </div>
+
+            <div class="admin-section">
+                <div class="section-header">
+                    <h3>奖品选项</h3>
+                    <button class="btn btn-primary" onclick="showAddLotteryOption()">添加奖品</button>
+                </div>
+                <div id="lottery-options-list" class="lottery-options-grid"></div>
+            </div>
         </div>
     </div>
 
@@ -243,6 +287,10 @@
                         <span>商品总价</span>
                         <span>¥<span id="checkout-total">0.00</span></span>
                     </div>
+                    <div class="summary-row discount-row" id="discount-row" style="display: none;">
+                        <span id="discount-info">优惠券折扣</span>
+                        <span style="color: #e74c3c;" id="discount-amount">-0.00</span>
+                    </div>
                     <div class="summary-row">
                         <span>当前余额</span>
                         <span>¥<span id="checkout-balance">0.00</span></span>
@@ -303,6 +351,123 @@
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="lottery-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-lottery">
+            <span class="close-modal" onclick="hideModal('lottery')">&times;</span>
+            <h3 class="lottery-title">🎰 幸运大转盘</h3>
+            <div class="lottery-info">
+                <p class="lottery-chances">剩余抽奖机会: <span id="lottery-chances" class="chance-count">0</span> 次</p>
+                <p class="lottery-hint" id="lottery-hint">每购物一次，可获得1次抽奖机会</p>
+            </div>
+            
+            <div class="wheel-container">
+                <div class="wheel-pointer"></div>
+                <div class="wheel" id="lottery-wheel">
+                    <canvas id="wheel-canvas" width="300" height="300"></canvas>
+                </div>
+                <button class="spin-btn" id="spin-btn" onclick="spinWheel()">
+                    抽奖
+                </button>
+            </div>
+
+            <div class="unused-prizes" id="unused-prizes-section" style="display: none;">
+                <h4>🎁 可用优惠券</h4>
+                <div id="unused-prizes-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="lottery-result-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <div class="lottery-result-icon" id="lottery-result-icon">🎉</div>
+            <h3 class="lottery-result-title" id="lottery-result-title">恭喜中奖!</h3>
+            <p class="lottery-result-prize" id="lottery-result-prize"></p>
+            <p class="lottery-result-desc" id="lottery-result-desc"></p>
+            <div class="lottery-result-actions">
+                <button class="btn btn-primary" onclick="hideModal('lottery-result')">确定</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="admin-lottery-page" class="page" style="display: none;">
+        <h2 class="page-title">后台管理 - 抽奖配置</h2>
+        
+        <div class="admin-section">
+            <div class="section-header">
+                <h3>活动设置</h3>
+            </div>
+            <div class="config-form">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="lottery-active" onchange="updateLotteryConfig()">
+                            <span>启用抽奖活动</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>默认抽奖机会</label>
+                    <input type="number" id="lottery-default-chances" min="0" value="3">
+                </div>
+                <button class="btn btn-primary" onclick="saveLotteryConfig()">保存设置</button>
+            </div>
+        </div>
+
+        <div class="admin-section">
+            <div class="section-header">
+                <h3>奖品选项</h3>
+                <button class="btn btn-primary" onclick="showAddLotteryOption()">添加奖品</button>
+            </div>
+            <div id="lottery-options-list" class="lottery-options-grid"></div>
+        </div>
+    </div>
+
+    <div id="add-lottery-option-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-lottery-option')">&times;</span>
+            <h3 id="lottery-option-title">添加奖品</h3>
+            <form id="lottery-option-form" class="form">
+                <input type="hidden" id="edit-lottery-option-id">
+                <div class="form-group">
+                    <label>奖品名称 *</label>
+                    <input type="text" id="lottery-option-name" required placeholder="例如：9折优惠、谢谢参与">
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>折扣类型</label>
+                        <select id="lottery-option-type">
+                            <option value="percentage">百分比折扣</option>
+                            <option value="fixed">固定金额减免</option>
+                            <option value="none">无折扣（未中奖）</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>折扣值</label>
+                        <input type="number" id="lottery-option-value" min="0" step="1" value="0" placeholder="百分比填10代表9折">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>中奖概率权重</label>
+                        <input type="number" id="lottery-option-probability" min="1" value="10" placeholder="数值越大，概率越高">
+                    </div>
+                    <div class="form-group">
+                        <label>排序</label>
+                        <input type="number" id="lottery-option-order" min="0" value="0" placeholder="数值越小越靠前">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="lottery-option-is-lose">
+                        <span>设置为未中奖选项</span>
+                    </label>
+                </div>
+                <div id="lottery-option-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存</button>
             </form>
         </div>
     </div>
