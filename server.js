@@ -643,14 +643,27 @@ async function getUserBestVipDiscount(userId) {
         WHERE uv.user_id = ? 
         AND uv.is_active = 1 
         AND uv.end_time > ?
-        ORDER BY vc.discount_rate ASC
+        ORDER BY vc.discount_rate ASC, uv.end_time DESC
     `, [userId, now]);
 
     if (activeCards.length === 0) {
         return { hasVip: false, discount_rate: 1.0, bestCard: null, allCards: [] };
     }
 
-    const bestCard = activeCards[0];
+    const bestDiscount = activeCards[0].discount_rate;
+    const sameDiscountCards = activeCards.filter(c => c.discount_rate === bestDiscount);
+    
+    let maxEndTime = sameDiscountCards[0].end_time;
+    let latestCard = sameDiscountCards[0];
+    
+    for (const card of sameDiscountCards) {
+        if (new Date(card.end_time) > new Date(maxEndTime)) {
+            maxEndTime = card.end_time;
+            latestCard = card;
+        }
+    }
+    
+    const bestCard = latestCard;
     
     return { 
         hasVip: true, 
@@ -661,7 +674,7 @@ async function getUserBestVipDiscount(userId) {
             level: bestCard.level,
             display_name: bestCard.display_name,
             start_time: bestCard.start_time,
-            end_time: bestCard.end_time,
+            end_time: maxEndTime,
             discount_rate: bestCard.discount_rate,
             monthly_price: bestCard.monthly_price,
             yearly_price: bestCard.yearly_price,
