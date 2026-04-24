@@ -687,9 +687,15 @@ function editProduct(productId) {
                 document.getElementById('presale-fields').style.display = 'block';
                 document.getElementById('deposit-amount').value = product.deposit_amount || '';
                 document.getElementById('max-sale-quantity').value = product.max_sale_quantity || 0;
-                document.getElementById('balance-period-unit').value = product.balance_period_unit || 'days';
-                document.getElementById('balance-period-value').value = product.balance_period_value || 7;
-                document.getElementById('balance-payment-days').value = product.balance_payment_days || 7;
+                
+                if (product.balance_period_unit) {
+                    document.getElementById('balance-period-unit').value = product.balance_period_unit;
+                    document.getElementById('balance-period-value').value = product.balance_period_value || 7;
+                } else {
+                    document.getElementById('balance-period-unit').value = 'days';
+                    document.getElementById('balance-period-value').value = product.balance_payment_days || 7;
+                }
+                
                 document.getElementById('shipping-date').value = product.shipping_date || '';
                 document.getElementById('deposit-refundable').checked = product.deposit_refundable === 1;
                 
@@ -722,7 +728,6 @@ function clearProductForm() {
     document.getElementById('max-sale-quantity').value = 0;
     document.getElementById('balance-period-unit').value = 'days';
     document.getElementById('balance-period-value').value = 7;
-    document.getElementById('balance-payment-days').value = 7;
     document.getElementById('balance-start-date').value = '';
     document.getElementById('shipping-date').value = '';
     document.getElementById('deposit-refundable').checked = false;
@@ -764,7 +769,7 @@ async function handleAddProduct(e) {
         formData.append('max_sale_quantity', document.getElementById('max-sale-quantity').value || 0);
         formData.append('balance_period_unit', document.getElementById('balance-period-unit').value || 'days');
         formData.append('balance_period_value', document.getElementById('balance-period-value').value || 7);
-        formData.append('balance_payment_days', document.getElementById('balance-payment-days').value || 7);
+        formData.append('balance_payment_days', document.getElementById('balance-period-value').value || 7);
         formData.append('balance_start_date', document.getElementById('balance-start-date').value || '');
         formData.append('shipping_date', document.getElementById('shipping-date').value || '');
         formData.append('deposit_refundable', document.getElementById('deposit-refundable').checked ? 1 : 0);
