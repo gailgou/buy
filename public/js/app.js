@@ -322,7 +322,7 @@ async function viewProduct(productId) {
         if (currentUser) {
             purchaseSection.style.display = 'block';
             loginHint.style.display = 'none';
-            await recordBrowseActivity(productId);
+            await recordBrowseActivity(productId, 3);
         } else {
             purchaseSection.style.display = 'block';
             loginHint.style.display = 'block';
@@ -1341,6 +1341,26 @@ function renderUserTasks(tasksByCategory) {
         expired: { text: '已过期', class: 'status-expired' }
     };
     
+    function formatDuration(seconds) {
+        if (seconds < 60) {
+            return `${seconds} 秒`;
+        } else if (seconds < 3600) {
+            const minutes = Math.floor(seconds / 60);
+            const remainingSeconds = seconds % 60;
+            if (remainingSeconds === 0) {
+                return `${minutes} 分钟`;
+            }
+            return `${minutes}分${remainingSeconds}秒`;
+        } else {
+            const hours = Math.floor(seconds / 3600);
+            const minutes = Math.floor((seconds % 3600) / 60);
+            if (minutes === 0) {
+                return `${hours} 小时`;
+            }
+            return `${hours}时${minutes}分`;
+        }
+    }
+    
     function getTargetLabel(task) {
         if (task.task_type === 'signin') {
             return '签到';
@@ -1349,8 +1369,7 @@ function renderUserTasks(tasksByCategory) {
         } else if (task.task_type === 'order_products') {
             return `${task.target_count} 件商品`;
         } else if (task.task_type === 'browse_duration') {
-            const minutes = Math.ceil(task.target_count / 60);
-            return `${minutes} 分钟`;
+            return formatDuration(task.target_count);
         }
         return task.target_count;
     }
@@ -1394,9 +1413,7 @@ function renderUserTasks(tasksByCategory) {
             
             let progressLabel = '';
             if (task.task_type === 'browse_duration') {
-                const progressMin = Math.floor(progress / 60);
-                const targetMin = Math.ceil(target / 60);
-                progressLabel = `${progressMin} 分钟 / ${targetMin} 分钟`;
+                progressLabel = `${formatDuration(progress)} / ${formatDuration(target)}`;
             } else {
                 progressLabel = `${progress} / ${target}`;
             }
