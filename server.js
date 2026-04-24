@@ -631,7 +631,13 @@ app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
 async function getUserBestVipDiscount(userId) {
     const now = new Date().toISOString();
     const activeCards = await allQuery(`
-        SELECT uv.*, vc.discount_rate 
+        SELECT uv.*, 
+               vc.id as vip_card_id, 
+               vc.display_name, 
+               vc.monthly_price, 
+               vc.yearly_price, 
+               vc.discount_rate,
+               vc.description
         FROM user_vip_cards uv
         JOIN vip_cards vc ON uv.vip_card_id = vc.id
         WHERE uv.user_id = ? 
@@ -650,15 +656,20 @@ async function getUserBestVipDiscount(userId) {
         hasVip: true, 
         discount_rate: bestCard.discount_rate,
         bestCard: {
-            id: bestCard.id,
+            user_vip_id: bestCard.id,
+            vip_card_id: bestCard.vip_card_id,
             level: bestCard.level,
-            display_name: bestCard.display_name || (bestCard.level === 'gold' ? '金卡VIP' : bestCard.level === 'silver' ? '银卡VIP' : '铜卡VIP'),
+            display_name: bestCard.display_name,
             start_time: bestCard.start_time,
             end_time: bestCard.end_time,
-            discount_rate: bestCard.discount_rate
+            discount_rate: bestCard.discount_rate,
+            monthly_price: bestCard.monthly_price,
+            yearly_price: bestCard.yearly_price,
+            description: bestCard.description
         },
         allCards: activeCards.map(c => ({
-            id: c.id,
+            user_vip_id: c.id,
+            vip_card_id: c.vip_card_id,
             level: c.level,
             start_time: c.start_time,
             end_time: c.end_time,

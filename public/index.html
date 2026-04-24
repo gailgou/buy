@@ -235,8 +235,16 @@
             <h3>确认订单</h3>
             <div id="cart-checkout-items" class="checkout-items"></div>
             <div class="checkout-summary">
+                <div class="summary-row">
+                    <span>商品原价</span>
+                    <span>¥<span id="cart-checkout-original-price">0.00</span></span>
+                </div>
+                <div id="cart-checkout-vip-discount-row" class="summary-row vip-discount-row" style="display: none;">
+                    <span>VIP优惠</span>
+                    <span style="color: #27ae60;">-¥<span id="cart-checkout-vip-saved">0.00</span> (<span id="cart-checkout-vip-rate">9折</span>)</span>
+                </div>
                 <div class="summary-row total-row">
-                    <span>商品总价</span>
+                    <span>应付金额</span>
                     <span>¥<span id="cart-checkout-total">0.00</span></span>
                 </div>
                 <div class="summary-row">
@@ -271,7 +279,15 @@
                 </div>
                 <div class="checkout-summary">
                     <div class="summary-row">
-                        <span>商品总价</span>
+                        <span>商品原价</span>
+                        <span>¥<span id="checkout-original-price">0.00</span></span>
+                    </div>
+                    <div id="checkout-vip-discount-row" class="summary-row vip-discount-row" style="display: none;">
+                        <span>VIP优惠</span>
+                        <span style="color: #27ae60;">-¥<span id="checkout-vip-saved">0.00</span> (<span id="checkout-vip-rate">9折</span>)</span>
+                    </div>
+                    <div class="summary-row total-row">
+                        <span>应付金额</span>
                         <span>¥<span id="checkout-total">0.00</span></span>
                     </div>
                     <div class="summary-row">

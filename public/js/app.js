@@ -334,6 +334,8 @@ function updateTotalPrice() {
     document.getElementById('total-price').textContent = total.toFixed(2);
 }
 
+let currentVipDiscount = null;
+
 async function createOrder() {
     if (!currentUser) {
         showToast('请先登录');
@@ -363,6 +365,7 @@ async function createOrder() {
         
         if (response.ok) {
             pendingOrder = data.order;
+            currentVipDiscount = data.vip_discount;
             hideModal('product');
             showCheckoutModal();
         } else {
@@ -380,19 +383,42 @@ function showCheckoutModal() {
     document.getElementById('checkout-name').textContent = currentProduct.name;
     document.getElementById('checkout-price').textContent = currentProduct.price.toFixed(2);
     document.getElementById('checkout-quantity').textContent = pendingOrder.quantity;
-    document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
+    
+    const vipDiscountRow = document.getElementById('checkout-vip-discount-row');
+    
+    if (currentVipDiscount && currentVipDiscount.has_vip) {
+        const originalPrice = currentVipDiscount.original_price;
+        const discountedPrice = currentVipDiscount.discounted_price;
+        const saved = originalPrice - discountedPrice;
+        
+        document.getElementById('checkout-original-price').textContent = originalPrice.toFixed(2);
+        document.getElementById('checkout-total').textContent = discountedPrice.toFixed(2);
+        document.getElementById('checkout-vip-saved').textContent = saved.toFixed(2);
+        document.getElementById('checkout-vip-rate').textContent = getDiscountDisplay(currentVipDiscount.discount_rate);
+        
+        vipDiscountRow.style.display = 'flex';
+    } else {
+        document.getElementById('checkout-original-price').textContent = pendingOrder.total_price.toFixed(2);
+        document.getElementById('checkout-total').textContent = pendingOrder.total_price.toFixed(2);
+        vipDiscountRow.style.display = 'none';
+    }
+    
     document.getElementById('checkout-balance').textContent = currentUser.balance.toFixed(2);
     
     const balanceRow = document.getElementById('balance-row');
     const payBtn = document.getElementById('pay-btn');
     const rechargeBtn = document.getElementById('recharge-btn');
     
-    if (currentUser.balance >= pendingOrder.total_price) {
+    const totalToPay = (currentVipDiscount && currentVipDiscount.has_vip) 
+        ? currentVipDiscount.discounted_price 
+        : pendingOrder.total_price;
+    
+    if (currentUser.balance >= totalToPay) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = pendingOrder.total_price - currentUser.balance;
+        const diff = totalToPay - currentUser.balance;
         document.getElementById('checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -995,13 +1021,13 @@ async function checkoutCart() {
         return;
     }
 
-    let totalPrice = 0;
+    let originalTotal = 0;
     const itemIds = [];
     const details = [];
 
     selectedInStock.forEach(item => {
         const itemTotal = item.price * item.quantity;
-        totalPrice += itemTotal;
+        originalTotal += itemTotal;
         itemIds.push(item.id);
         details.push({
             name: item.name,
@@ -1012,7 +1038,19 @@ async function checkoutCart() {
         });
     });
 
-    pendingCartCheckout = { itemIds, totalPrice, details };
+    const hasVip = window.currentBestVipCard && window.currentBestVipCard.discount_rate < 1.0;
+    const discountRate = hasVip ? window.currentBestVipCard.discount_rate : 1.0;
+    const discountedTotal = originalTotal * discountRate;
+    const saved = originalTotal - discountedTotal;
+
+    pendingCartCheckout = { 
+        itemIds, 
+        originalTotal, 
+        discountedTotal, 
+        discountRate, 
+        hasVip, 
+        details 
+    };
 
     document.getElementById('cart-checkout-items').innerHTML = details.map(item => `
         <div class="checkout-item">
@@ -1026,19 +1064,29 @@ async function checkoutCart() {
         </div>
     `).join('');
 
-    document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
+    const vipDiscountRow = document.getElementById('cart-checkout-vip-discount-row');
+    document.getElementById('cart-checkout-original-price').textContent = originalTotal.toFixed(2);
+    document.getElementById('cart-checkout-total').textContent = discountedTotal.toFixed(2);
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
+
+    if (hasVip) {
+        document.getElementById('cart-checkout-vip-saved').textContent = saved.toFixed(2);
+        document.getElementById('cart-checkout-vip-rate').textContent = getDiscountDisplay(discountRate);
+        vipDiscountRow.style.display = 'flex';
+    } else {
+        vipDiscountRow.style.display = 'none';
+    }
 
     const balanceRow = document.getElementById('cart-balance-row');
     const payBtn = document.getElementById('cart-pay-btn');
     const rechargeBtn = document.getElementById('cart-recharge-btn');
 
-    if (currentUser.balance >= totalPrice) {
+    if (currentUser.balance >= discountedTotal) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = totalPrice - currentUser.balance;
+        const diff = discountedTotal - currentUser.balance;
         document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -1216,10 +1264,14 @@ function renderVipCards(cards) {
         return;
     }
 
+    selectedVipCardOptions = {};
+    
     container.innerHTML = cards.map(card => {
         const colors = getLevelColor(card.level);
         const discountText = getDiscountDisplay(card.discount_rate);
         const yearlySaved = (card.monthly_price * 12) - card.yearly_price;
+        
+        selectedVipCardOptions[card.id] = 'year';
         
         return `
             <div class="vip-card" style="border-color: ${colors.bg}; box-shadow: 0 4px 15px ${colors.bg}33;">
@@ -1232,24 +1284,45 @@ function renderVipCards(cards) {
                         ${discountText}
                     </div>
                     <p class="vip-card-desc">${card.description || '享受专属购物折扣'}</p>
-                    <div class="vip-price-section">
-                        <div class="price-option">
+                    <div class="vip-price-section-selectable" data-card-id="${card.id}">
+                        <div class="price-option-selectable" data-type="month" onclick="selectVipOptionOnCard(${JSON.stringify(card).replace(/"/g, '&quot;')}, 'month')">
                             <span class="price-label">月付</span>
                             <span class="price-value">¥${card.monthly_price.toFixed(2)}/月</span>
                         </div>
-                        <div class="price-option featured">
+                        <div class="price-option-selectable featured-selected selected" data-type="year" onclick="selectVipOptionOnCard(${JSON.stringify(card).replace(/"/g, '&quot;')}, 'year')">
                             <span class="price-label">年付</span>
                             <span class="price-value">¥${card.yearly_price.toFixed(2)}/年</span>
                             <span class="price-saved">省 ¥${yearlySaved.toFixed(2)}</span>
                         </div>
                     </div>
                     <div class="vip-card-actions">
-                        <button class="btn btn-primary btn-block" onclick="openVipPurchaseModal(${JSON.stringify(card).replace(/"/g, '&quot;')})">立即开通</button>
+                        <button class="btn btn-primary btn-block" onclick="purchaseVipCard(${JSON.stringify(card).replace(/"/g, '&quot;')})">立即开通</button>
                     </div>
                 </div>
             </div>
         `;
     }).join('');
+}
+
+let selectedVipCardOptions = {};
+
+function selectVipOptionOnCard(card, type) {
+    if (card && card.id) {
+        selectedVipCardOptions[card.id] = type;
+    }
+    
+    const parent = event.target.closest('.vip-price-section-selectable');
+    if (parent) {
+        parent.querySelectorAll('.price-option-selectable').forEach(opt => {
+            opt.classList.remove('selected');
+        });
+        event.target.closest('.price-option-selectable').classList.add('selected');
+    }
+}
+
+function purchaseVipCard(card) {
+    const selectedType = selectedVipCardOptions[card.id] || 'year';
+    openVipPurchaseModal(card, selectedType);
 }
 
 async function loadUserVipStatus() {
@@ -1273,6 +1346,8 @@ function renderUserVipStatus(data) {
         const discountText = getDiscountDisplay(data.bestCard.discount_rate);
         const endDate = new Date(data.bestCard.end_time);
         
+        window.currentBestVipCard = data.bestCard;
+        
         statusSection.style.display = 'block';
         statusSection.innerHTML = `
             <div class="current-vip-card" style="border-color: ${colors.bg};">
@@ -1287,7 +1362,7 @@ function renderUserVipStatus(data) {
                     </div>
                 </div>
                 <div class="current-vip-action">
-                    <button class="btn btn-secondary" onclick="showPage('vip')">续费/升级</button>
+                    <button class="btn btn-secondary" onclick="renewCurrentVip()">续费</button>
                 </div>
             </div>
         `;
@@ -1332,7 +1407,26 @@ function renderUserVipStatus(data) {
     }
 }
 
-function openVipPurchaseModal(card) {
+function renewCurrentVip() {
+    if (!window.currentBestVipCard) {
+        showPage('vip');
+        return;
+    }
+    
+    const card = {
+        id: window.currentBestVipCard.vip_card_id,
+        level: window.currentBestVipCard.level,
+        display_name: window.currentBestVipCard.display_name,
+        monthly_price: window.currentBestVipCard.monthly_price,
+        yearly_price: window.currentBestVipCard.yearly_price,
+        discount_rate: window.currentBestVipCard.discount_rate,
+        description: window.currentBestVipCard.description
+    };
+    
+    openVipPurchaseModal(card, 'month');
+}
+
+function openVipPurchaseModal(card, defaultType = 'month') {
     if (!currentUser) {
         showToast('请先登录');
         showModal('login');
@@ -1340,7 +1434,7 @@ function openVipPurchaseModal(card) {
     }
 
     currentSelectedVipCard = card;
-    currentVipPurchaseType = 'month';
+    currentVipPurchaseType = defaultType;
 
     const colors = getLevelColor(card.level);
     const discountText = getDiscountDisplay(card.discount_rate);
@@ -1362,7 +1456,7 @@ function openVipPurchaseModal(card) {
     document.getElementById('vip-year-price').textContent = `¥${card.yearly_price.toFixed(2)}/年 (9折优惠)`;
     document.getElementById('vip-purchase-balance').textContent = currentUser.balance.toFixed(2);
 
-    selectVipPurchaseType('month');
+    selectVipPurchaseType(defaultType);
     showModal('vip-purchase');
 }
 
