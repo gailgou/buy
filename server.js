@@ -1198,13 +1198,20 @@ app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
             ]);
 
             if (pointsToUse > 0) {
-                await runQuery(`
-                    UPDATE point_transactions 
-                    SET reference_id = ? 
+                const latestTransaction = await getQuery(`
+                    SELECT id FROM point_transactions 
                     WHERE user_id = ? AND reference_type = 'exchange' AND reference_id IS NULL
                     ORDER BY created_at DESC 
                     LIMIT 1
-                `, [exchangeResult.lastID, req.session.userId]);
+                `, [req.session.userId]);
+                
+                if (latestTransaction) {
+                    await runQuery(`
+                        UPDATE point_transactions 
+                        SET reference_id = ? 
+                        WHERE id = ?
+                    `, [exchangeResult.lastID, latestTransaction.id]);
+                }
             }
 
             await runQuery('COMMIT');

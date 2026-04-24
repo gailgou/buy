@@ -682,7 +682,7 @@ async function handleAddProduct(e) {
         
         if (response.ok) {
             if (!editId) {
-                productId = data.id;
+                productId = data.product_id;
             }
             
             if (syncToPointsShop && productId) {
@@ -1705,19 +1705,7 @@ async function editPointsProduct(pointProductId) {
             return;
         }
         
-        document.getElementById('edit-points-product-id').value = product.id;
-        
-        const select = document.getElementById('points-product-select');
-        select.innerHTML = `<option value="${product.product_id}" selected>${product.name} (库存: ${product.stock})</option>`;
-        select.disabled = true;
-        
-        document.getElementById('points-required').value = product.required_points;
-        document.getElementById('cash-required').value = product.required_cash || '';
-        document.getElementById('max-purchase-limit').value = product.max_purchase_limit || '';
-        document.getElementById('points-product-active').checked = product.is_active === 1;
-        document.getElementById('add-points-product-title').textContent = '编辑积分商品';
-        
-        showModal('add-points-product');
+        editProduct(product.product_id);
     } catch (error) {
         console.error('Edit points product error:', error);
         showToast('加载积分商品信息失败');
