@@ -98,6 +98,16 @@ function clearErrors() {
     });
 }
 
+function togglePointsShopConfig() {
+    const checkbox = document.getElementById('sync-to-points-shop');
+    const config = document.getElementById('points-shop-config');
+    if (checkbox.checked) {
+        config.style.display = 'block';
+    } else {
+        config.style.display = 'none';
+    }
+}
+
 function showError(elementId, message) {
     const el = document.getElementById(elementId);
     el.textContent = message;
@@ -439,10 +449,17 @@ async function payOrder() {
             hideModal('checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            if (data.available_points !== undefined) {
+                document.getElementById('points-display').textContent = data.available_points;
+            }
             loadProducts();
             loadOrders();
             pendingOrder = null;
-            showToast(`付款成功！订单号: ${data.order_id}`);
+            let toastMessage = `付款成功！订单号: ${data.order_id}`;
+            if (data.points_earned && data.points_earned > 0) {
+                toastMessage += `，获得积分: ${data.points_earned}`;
+            }
+            showToast(toastMessage);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
@@ -570,6 +587,22 @@ function editProduct(productId) {
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
             document.getElementById('add-product-title').textContent = '编辑商品';
+            
+            fetch(`/api/point-products/${productId}`)
+                .then(response => response.json())
+                .then(pointProduct => {
+                    document.getElementById('sync-to-points-shop').checked = true;
+                    document.getElementById('points-exchange-points').value = pointProduct.required_points;
+                    document.getElementById('points-exchange-limit').value = pointProduct.max_purchase_limit;
+                    document.getElementById('points-shop-config').style.display = 'block';
+                })
+                .catch(() => {
+                    document.getElementById('sync-to-points-shop').checked = false;
+                    document.getElementById('points-exchange-points').value = '';
+                    document.getElementById('points-exchange-limit').value = '';
+                    document.getElementById('points-shop-config').style.display = 'none';
+                });
+            
             showModal('add-product');
         })
         .catch(() => showToast('加载商品信息失败'));
@@ -582,6 +615,10 @@ function clearProductForm() {
     document.getElementById('product-stock').value = '';
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
+    document.getElementById('sync-to-points-shop').checked = false;
+    document.getElementById('points-exchange-points').value = '';
+    document.getElementById('points-exchange-limit').value = '';
+    document.getElementById('points-shop-config').style.display = 'none';
     document.getElementById('add-product-title').textContent = '上架新商品';
     clearPreview();
 }
@@ -606,23 +643,76 @@ async function handleAddProduct(e) {
         formData.append('image_url', imageUrl);
     }
     
+    const syncToPointsShop = document.getElementById('sync-to-points-shop').checked;
+    let pointsProductData = null;
+    
+    if (syncToPointsShop) {
+        const pointsRequired = parseInt(document.getElementById('points-exchange-points').value) || 0;
+        const purchaseLimit = parseInt(document.getElementById('points-exchange-limit').value) || 0;
+        
+        if (pointsRequired <= 0) {
+            showError('product-error', '请输入有效的所需积分');
+            return;
+        }
+        
+        pointsProductData = {
+            required_points: pointsRequired,
+            max_purchase_limit: purchaseLimit
+        };
+    }
+    
     try {
         let response;
-        const url = editId ? `/api/products/${editId}` : '/api/products';
-        const method = editId ? 'PUT' : 'POST';
+        let productId;
         
-        response = await fetch(url, {
-            method: method,
-            body: formData
-        });
+        if (editId) {
+            response = await fetch(`/api/products/${editId}`, {
+                method: 'PUT',
+                body: formData
+            });
+            productId = editId;
+        } else {
+            response = await fetch('/api/products', {
+                method: 'POST',
+                body: formData
+            });
+        }
         
         const data = await response.json();
         
         if (response.ok) {
+            if (!editId) {
+                productId = data.id;
+            }
+            
+            if (syncToPointsShop && productId) {
+                try {
+                    const pointsUrl = `/api/point-products/product/${productId}`;
+                    const pointsMethod = editId ? 'PUT' : 'POST';
+                    
+                    await fetch(pointsUrl, {
+                        method: pointsMethod,
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(pointsProductData)
+                    });
+                } catch (err) {
+                    console.error('同步积分商品失败:', err);
+                }
+            } else if (editId && !syncToPointsShop) {
+                try {
+                    await fetch(`/api/point-products/product/${productId}`, {
+                        method: 'DELETE'
+                    });
+                } catch (err) {
+                    console.error('移除积分商品失败:', err);
+                }
+            }
+            
             hideModal('add-product');
             clearProductForm();
             loadAdminProducts();
             loadProducts();
+            loadPointsProductsForAdmin();
             showToast(editId ? '商品更新成功！' : '商品上架成功！');
         } else {
             showError('product-error', data.error);
@@ -1090,9 +1180,16 @@ async function payCartCheckout() {
             hideModal('cart-checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            if (data.available_points !== undefined) {
+                document.getElementById('points-display').textContent = data.available_points;
+            }
             selectedCartItems.clear();
             await loadCart();
-            showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
+            let toastMessage = `付款成功！订单号: ${data.order_ids.join(', ')}`;
+            if (data.points_earned && data.points_earned > 0) {
+                toastMessage += `，获得积分: ${data.points_earned}`;
+            }
+            showToast(toastMessage);
         } else {
             if (data.error === '余额不足') {
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
@@ -1291,17 +1388,9 @@ async function startExchange(pointProductId) {
         document.getElementById('exchange-product-name').textContent = product.name;
         document.getElementById('exchange-product-description').textContent = product.description || '暂无描述';
         
-        const isPointsOnly = product.required_cash <= 0;
-        document.getElementById('exchange-mode-display').textContent = isPointsOnly ? '纯积分兑换' : '积分+现金';
         document.getElementById('exchange-points-display').textContent = product.required_points;
-        
-        const cashRow = document.getElementById('exchange-cash-row');
-        if (!isPointsOnly) {
-            cashRow.style.display = 'flex';
-            document.getElementById('exchange-cash-display').textContent = `¥${product.required_cash.toFixed(2)}`;
-        } else {
-            cashRow.style.display = 'none';
-        }
+        const totalValue = (product.required_points * 0.1);
+        document.getElementById('exchange-total-value').textContent = `¥${totalValue.toFixed(2)}`;
         
         document.getElementById('exchange-quantity').value = 1;
         document.getElementById('exchange-quantity').max = product.stock;
@@ -1329,32 +1418,49 @@ async function updateExchangeSummary() {
     
     const quantity = parseInt(document.getElementById('exchange-quantity').value) || 1;
     const totalPoints = currentPointProduct.required_points * quantity;
-    const totalCash = currentPointProduct.required_cash * quantity;
+    const totalValue = totalPoints * 0.1;
     
     try {
         const response = await fetch('/api/points/account');
         if (response.ok) {
             const account = await response.json();
             const currentPoints = account.available_points;
-            const pointsAfter = Math.max(0, currentPoints - totalPoints);
             
             document.getElementById('current-points-display').textContent = currentPoints;
             document.getElementById('exchange-current-balance').textContent = `¥${currentUser.balance.toFixed(2)}`;
-            document.getElementById('points-after-exchange').textContent = pointsAfter;
             
+            const pointsShortageRow = document.getElementById('points-shortage-row');
+            const cashNeededRow = document.getElementById('cash-needed-row');
+            const pointsAfterRow = document.getElementById('points-after-row');
             const noticeEl = document.getElementById('exchange-notice');
             const confirmBtn = document.getElementById('exchange-confirm-btn');
+            
             let canExchange = true;
             let noticeText = '';
             
-            if (currentPoints < totalPoints) {
-                canExchange = false;
-                noticeText = `积分不足！需要 ${totalPoints} 积分，当前只有 ${currentPoints} 积分`;
-            }
-            
-            if (totalCash > 0 && currentUser.balance < totalCash) {
-                canExchange = false;
-                noticeText = `余额不足！需要 ¥${totalCash.toFixed(2)}，当前余额 ¥${currentUser.balance.toFixed(2)}`;
+            if (currentPoints >= totalPoints) {
+                pointsShortageRow.style.display = 'none';
+                cashNeededRow.style.display = 'none';
+                pointsAfterRow.style.display = 'flex';
+                document.getElementById('points-after-exchange').textContent = currentPoints - totalPoints;
+                noticeText = '';
+            } else {
+                const pointsShortage = totalPoints - currentPoints;
+                const cashNeeded = pointsShortage * 0.1;
+                
+                pointsShortageRow.style.display = 'flex';
+                cashNeededRow.style.display = 'flex';
+                pointsAfterRow.style.display = 'none';
+                
+                document.getElementById('points-shortage-display').textContent = pointsShortage;
+                document.getElementById('cash-needed-display').textContent = `¥${cashNeeded.toFixed(2)}`;
+                
+                if (currentUser.balance < cashNeeded) {
+                    canExchange = false;
+                    noticeText = `积分不足且余额不足！需要积分: ${totalPoints}，当前积分: ${currentPoints}，需补充现金: ¥${cashNeeded.toFixed(2)}，当前余额: ¥${currentUser.balance.toFixed(2)}`;
+                } else {
+                    noticeText = `积分不足，将使用全部 ${currentPoints} 积分，并补充现金 ¥${cashNeeded.toFixed(2)}（1积分=0.1元）`;
+                }
             }
             
             if (noticeText) {
@@ -1376,7 +1482,6 @@ async function confirmExchange() {
     if (!currentPointProduct) return;
     
     const quantity = parseInt(document.getElementById('exchange-quantity').value) || 1;
-    const exchangeMode = currentPointProduct.required_cash > 0 ? 'points_cash' : 'points_only';
     
     try {
         const response = await fetch('/api/point-exchange', {
@@ -1384,8 +1489,7 @@ async function confirmExchange() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 point_product_id: currentPointProduct.id,
-                quantity: quantity,
-                exchange_mode: exchangeMode
+                quantity: quantity
             })
         });
         

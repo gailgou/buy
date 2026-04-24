@@ -949,6 +949,130 @@ app.delete('/api/point-products/:id', isAdmin, async (req, res) => {
     }
 });
 
+app.get('/api/point-products/:productId', isAdmin, async (req, res) => {
+    const productId = req.params.productId;
+
+    try {
+        const pointProduct = await getQuery(`
+            SELECT pp.*, p.name, p.image, p.stock, p.price as original_price
+            FROM point_products pp
+            JOIN products p ON pp.product_id = p.id
+            WHERE pp.product_id = ?
+        `, [productId]);
+
+        if (!pointProduct) {
+            return res.status(404).json({ error: '该商品未配置到积分商城' });
+        }
+
+        res.json(pointProduct);
+    } catch (error) {
+        res.status(500).json({ error: '获取积分商品配置失败' });
+    }
+});
+
+app.post('/api/point-products/product/:id', isAdmin, async (req, res) => {
+    const productId = req.params.id;
+    const { required_points, max_purchase_limit } = req.body;
+    
+    if (required_points === undefined || required_points < 0) {
+        return res.status(400).json({ error: '所需积分是必填项' });
+    }
+
+    try {
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        const existing = await getQuery('SELECT * FROM point_products WHERE product_id = ?', [productId]);
+        if (existing) {
+            return res.status(400).json({ error: '该商品已配置到积分商城，请使用更新接口' });
+        }
+
+        const result = await runQuery(`
+            INSERT INTO point_products (product_id, required_points, required_cash, max_purchase_limit)
+            VALUES (?, ?, 0, ?)
+        `, [
+            productId, 
+            parseInt(required_points), 
+            parseInt(max_purchase_limit) || 0
+        ]);
+
+        res.json({ 
+            success: true, 
+            point_product_id: result.lastID 
+        });
+    } catch (error) {
+        res.status(500).json({ error: '添加积分商品失败' });
+    }
+});
+
+app.put('/api/point-products/product/:id', isAdmin, async (req, res) => {
+    const productId = req.params.id;
+    const { required_points, max_purchase_limit, is_active } = req.body;
+
+    try {
+        let existing = await getQuery('SELECT * FROM point_products WHERE product_id = ?', [productId]);
+        
+        if (!existing) {
+            const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+            if (!product) {
+                return res.status(404).json({ error: '商品不存在' });
+            }
+            
+            if (required_points === undefined || required_points < 0) {
+                return res.status(400).json({ error: '所需积分是必填项' });
+            }
+            
+            const result = await runQuery(`
+                INSERT INTO point_products (product_id, required_points, required_cash, max_purchase_limit, is_active)
+                VALUES (?, ?, 0, ?, ?)
+            `, [
+                productId, 
+                parseInt(required_points), 
+                parseInt(max_purchase_limit) || 0,
+                is_active !== undefined ? (is_active ? 1 : 0) : 1
+            ]);
+
+            return res.json({ 
+                success: true, 
+                point_product_id: result.lastID,
+                created: true
+            });
+        }
+
+        await runQuery(`
+            UPDATE point_products 
+            SET required_points = ?, max_purchase_limit = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE product_id = ?
+        `, [
+            required_points !== undefined ? parseInt(required_points) : existing.required_points,
+            max_purchase_limit !== undefined ? parseInt(max_purchase_limit) : existing.max_purchase_limit,
+            is_active !== undefined ? (is_active ? 1 : 0) : existing.is_active,
+            productId
+        ]);
+
+        res.json({ success: true, updated: true });
+    } catch (error) {
+        res.status(500).json({ error: '更新积分商品失败' });
+    }
+});
+
+app.delete('/api/point-products/product/:id', isAdmin, async (req, res) => {
+    const productId = req.params.id;
+
+    try {
+        const result = await runQuery('DELETE FROM point_products WHERE product_id = ?', [productId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '积分商品配置不存在' });
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除积分商品失败' });
+    }
+});
+
 app.get('/api/products/available-for-points', isAdmin, async (req, res) => {
     try {
         const products = await allQuery(`
@@ -965,7 +1089,7 @@ app.get('/api/products/available-for-points', isAdmin, async (req, res) => {
 });
 
 app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
-    const { point_product_id, quantity, exchange_mode } = req.body;
+    const { point_product_id, quantity } = req.body;
     
     if (!point_product_id || !quantity || quantity <= 0) {
         return res.status(400).json({ error: '积分商品ID和数量是必填项' });
@@ -1001,47 +1125,40 @@ app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
         }
 
         const totalPointsNeeded = pointProduct.required_points * quantity;
-        const totalCashNeeded = pointProduct.required_cash * quantity;
-        
         const availablePoints = await getAvailablePoints(req.session.userId);
-        
-        if (exchange_mode === 'points_only' || totalCashNeeded <= 0) {
-            if (availablePoints < totalPointsNeeded) {
-                return res.status(400).json({ 
-                    error: '积分不足',
-                    required: totalPointsNeeded,
-                    current: availablePoints
-                });
-            }
+        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
+
+        let pointsToUse = 0;
+        let cashToPay = 0;
+
+        if (availablePoints >= totalPointsNeeded) {
+            pointsToUse = totalPointsNeeded;
+            cashToPay = 0;
         } else {
-            const pointsValue = totalPointsNeeded * 0.1;
-            const totalValueNeeded = totalPointsNeeded * 0.1 + totalCashNeeded;
-            
-            if (availablePoints < totalPointsNeeded) {
+            pointsToUse = availablePoints;
+            const pointsShortage = totalPointsNeeded - availablePoints;
+            cashToPay = pointsShortage * 0.1;
+
+            if (user.balance < cashToPay) {
                 return res.status(400).json({ 
-                    error: '积分不足',
-                    required: totalPointsNeeded,
-                    current: availablePoints
+                    error: `积分不足且余额不足！需要积分: ${totalPointsNeeded}，当前积分: ${availablePoints}，需补充现金: ¥${cashToPay.toFixed(2)}，当前余额: ¥${user.balance.toFixed(2)}`,
+                    required_points: totalPointsNeeded,
+                    current_points: availablePoints,
+                    required_cash: cashToPay,
+                    current_balance: user.balance
                 });
             }
         }
 
-        const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (totalCashNeeded > 0 && user.balance < totalCashNeeded) {
-            return res.status(400).json({ 
-                error: '余额不足',
-                required: totalCashNeeded,
-                current: user.balance
-            });
-        }
+        const totalOrderPrice = (pointsToUse * 0.1) + cashToPay;
 
         await runQuery('BEGIN TRANSACTION');
 
         try {
-            if (totalPointsNeeded > 0) {
+            if (pointsToUse > 0) {
                 const pointsSuccess = await usePoints(
                     req.session.userId, 
-                    totalPointsNeeded, 
+                    pointsToUse, 
                     `兑换${pointProduct.name}消耗积分`, 
                     'exchange',
                     null
@@ -1051,8 +1168,8 @@ app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
                 }
             }
 
-            if (totalCashNeeded > 0) {
-                await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalCashNeeded, req.session.userId]);
+            if (cashToPay > 0) {
+                await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [cashToPay, req.session.userId]);
             }
 
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, pointProduct.product_id]);
@@ -1064,7 +1181,7 @@ app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
                 req.session.userId, 
                 pointProduct.product_id, 
                 quantity, 
-                (totalPointsNeeded * 0.1) + totalCashNeeded
+                totalOrderPrice
             ]);
 
             const exchangeResult = await runQuery(`
@@ -1074,31 +1191,40 @@ app.post('/api/point-exchange', isAuthenticated, async (req, res) => {
                 req.session.userId,
                 point_product_id,
                 pointProduct.product_id,
-                totalPointsNeeded,
-                totalCashNeeded,
+                pointsToUse,
+                cashToPay,
                 quantity,
                 orderResult.lastID
             ]);
 
-            await runQuery(`
-                UPDATE point_transactions 
-                SET reference_id = ? 
-                WHERE user_id = ? AND reference_type = 'exchange' AND reference_id IS NULL
-                ORDER BY created_at DESC 
-                LIMIT 1
-            `, [exchangeResult.lastID, req.session.userId]);
+            if (pointsToUse > 0) {
+                await runQuery(`
+                    UPDATE point_transactions 
+                    SET reference_id = ? 
+                    WHERE user_id = ? AND reference_type = 'exchange' AND reference_id IS NULL
+                    ORDER BY created_at DESC 
+                    LIMIT 1
+                `, [exchangeResult.lastID, req.session.userId]);
+            }
 
             await runQuery('COMMIT');
 
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             const newAvailablePoints = await getAvailablePoints(req.session.userId);
 
+            let message = '兑换成功！';
+            if (pointsToUse < totalPointsNeeded) {
+                message = `兑换成功！使用积分: ${pointsToUse}，补充现金: ¥${cashToPay.toFixed(2)}`;
+            }
+
             res.json({
                 success: true,
                 order_id: orderResult.lastID,
                 exchange_id: exchangeResult.lastID,
-                points_used: totalPointsNeeded,
-                cash_paid: totalCashNeeded,
+                points_used: pointsToUse,
+                cash_paid: cashToPay,
+                total_points_needed: totalPointsNeeded,
+                message: message,
                 new_balance: updatedUser.balance,
                 available_points: newAvailablePoints
             });

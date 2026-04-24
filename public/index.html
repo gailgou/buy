@@ -363,6 +363,26 @@
                     <label>商品描述</label>
                     <textarea id="product-description" rows="4"></textarea>
                 </div>
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="sync-to-points-shop" onchange="togglePointsShopConfig()">
+                        <span>同步上架到积分商城</span>
+                    </label>
+                </div>
+                <div id="points-shop-config" class="points-shop-config" style="display: none;">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>兑换所需积分 *</label>
+                            <input type="number" id="points-exchange-points" min="0" step="1" placeholder="请输入所需积分">
+                            <small class="form-hint">1积分 = 0.1元（如积分不够，自动从余额扣除）</small>
+                        </div>
+                        <div class="form-group">
+                            <label>限购次数</label>
+                            <input type="number" id="points-exchange-limit" min="0" step="1" placeholder="0表示不限购">
+                            <small class="form-hint">每人最多可兑换数量</small>
+                        </div>
+                    </div>
+                </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
             </form>
@@ -421,16 +441,13 @@
                     <p class="exchange-description" id="exchange-product-description"></p>
                     <div class="exchange-price-info">
                         <div class="price-item">
-                            <span class="price-label">兑换方式:</span>
-                            <span id="exchange-mode-display"></span>
+                            <span class="price-label">兑换所需积分:</span>
+                            <span class="points-value" id="exchange-points-display">0</span>
+                            <small class="form-hint" style="margin-left: 8px;">(1积分=0.1元)</small>
                         </div>
                         <div class="price-item">
-                            <span class="price-label">所需积分:</span>
-                            <span class="points-value" id="exchange-points-display">0</span>
-                        </div>
-                        <div class="price-item" id="exchange-cash-row" style="display: none;">
-                            <span class="price-label">所需现金:</span>
-                            <span class="cash-value" id="exchange-cash-display">¥0.00</span>
+                            <span class="price-label">兑换总价值:</span>
+                            <span class="cash-value" id="exchange-total-value">¥0.00</span>
                         </div>
                     </div>
                     <div class="quantity-selector">
@@ -448,7 +465,15 @@
                             <span>当前余额:</span>
                             <span id="exchange-current-balance">¥0.00</span>
                         </div>
-                        <div class="summary-row total-row">
+                        <div class="summary-row" id="points-shortage-row" style="display: none; color: #e74c3c;">
+                            <span>积分差额:</span>
+                            <span id="points-shortage-display">0</span>
+                        </div>
+                        <div class="summary-row" id="cash-needed-row" style="display: none; color: #e74c3c;">
+                            <span>需补充现金:</span>
+                            <span id="cash-needed-display">¥0.00</span>
+                        </div>
+                        <div class="summary-row total-row" id="points-after-row" style="display: flex;">
                             <span>兑换后剩余积分:</span>
                             <span id="points-after-exchange">0</span>
                         </div>
