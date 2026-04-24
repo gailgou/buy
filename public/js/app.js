@@ -469,6 +469,7 @@ async function payOrder() {
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             loadProducts();
             loadOrders();
+            await loadLotteryConfigForUser();
             pendingOrder = null;
             showToast(`付款成功！订单号: ${data.order_id}`);
         } else {
@@ -1120,6 +1121,7 @@ async function payCartCheckout() {
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
             selectedCartItems.clear();
             await loadCart();
+            await loadLotteryConfigForUser();
             showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
         } else {
             if (data.error === '余额不足') {
@@ -1428,16 +1430,29 @@ async function spinWheel() {
         
         wheel.style.transform = `rotate(${finalRotation}deg)`;
         
-        setTimeout(() => {
+        setTimeout(async () => {
             isSpinning = false;
-            if (currentLotteryConfig && currentLotteryConfig.user_info) {
-                currentLotteryConfig.user_info.remaining_chances = data.remaining_chances;
-            }
+            
+            await loadLotteryConfigForUser();
+            
             updateSpinButton();
             
             const chancesSpan = document.getElementById('lottery-chances');
-            if (chancesSpan) {
-                chancesSpan.textContent = data.remaining_chances;
+            if (chancesSpan && currentLotteryConfig?.user_info) {
+                chancesSpan.textContent = currentLotteryConfig.user_info.remaining_chances;
+            }
+            
+            const unusedPrizesSection = document.getElementById('unused-prizes-section');
+            const unusedPrizesList = document.getElementById('unused-prizes-list');
+            if (unusedPrizesSection && unusedPrizesList && currentLotteryConfig?.user_info?.unused_prizes?.length > 0) {
+                unusedPrizesSection.style.display = 'block';
+                unusedPrizesList.innerHTML = currentLotteryConfig.user_info.unused_prizes
+                    .filter(p => !p.is_used)
+                    .map(prize => `
+                        <div class="prize-badge">${prize.prize_name}</div>
+                    `).join('');
+            } else if (unusedPrizesSection) {
+                unusedPrizesSection.style.display = 'none';
             }
             
             showLotteryResult(data.prize);
