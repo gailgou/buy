@@ -224,6 +224,9 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
             imagePath = image_url;
         }
 
+        const oldStock = existingProduct.stock;
+        const newStock = stock !== undefined ? parseInt(stock) : existingProduct.stock;
+
         await runQuery(`
             UPDATE products 
             SET name = ?, image = ?, stock = ?, price = ?, description = ?
@@ -231,11 +234,15 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
         `, [
             name || existingProduct.name,
             imagePath,
-            stock !== undefined ? parseInt(stock) : existingProduct.stock,
+            newStock,
             price !== undefined ? parseFloat(price) : existingProduct.price,
             description !== undefined ? description : existingProduct.description,
             productId
         ]);
+
+        if (oldStock !== newStock) {
+            await handleStockChange(productId, oldStock, newStock);
+        }
 
         res.json({ success: true });
     } catch (error) {
@@ -341,6 +348,9 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             });
         }
 
+        const oldStock = order.product_stock;
+        const newStock = oldStock - order.quantity;
+
         await runQuery('BEGIN TRANSACTION');
 
         try {
@@ -349,6 +359,8 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
 
             await runQuery('COMMIT');
+
+            await handleStockChange(order.product_id, oldStock, newStock);
 
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
@@ -393,6 +405,9 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             });
         }
 
+        const oldStock = product.stock;
+        const newStock = oldStock - quantity;
+
         await runQuery('BEGIN TRANSACTION');
 
         try {
@@ -404,6 +419,8 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             `, [req.session.userId, product_id, quantity, totalPrice]);
 
             await runQuery('COMMIT');
+
+            await handleStockChange(product_id, oldStock, newStock);
 
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
@@ -581,6 +598,290 @@ app.delete('/api/cart/clear', async (req, res) => {
     }
 });
 
+async function sendMessage(userId, type, title, content, productId = null) {
+    try {
+        await runQuery(`
+            INSERT INTO messages (user_id, type, title, content, product_id)
+            VALUES (?, ?, ?, ?, ?)
+        `, [userId, type, title, content, productId]);
+        return true;
+    } catch (error) {
+        console.error('Send message error:', error);
+        return false;
+    }
+}
+
+async function checkStockAlert(productId) {
+    try {
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product) return;
+
+        const threshold = await getQuery(`
+            SELECT * FROM stock_alert_thresholds WHERE product_id = ?
+        `, [productId]);
+
+        const alertThreshold = threshold ? threshold.threshold : 10;
+
+        if (product.stock <= alertThreshold && product.stock > 0) {
+            const adminCheck = await getQuery('SELECT id FROM users WHERE is_admin = 1');
+            if (adminCheck) {
+                const existingAlert = await getQuery(`
+                    SELECT * FROM messages 
+                    WHERE user_id = ? AND type = 'stock_alert' AND product_id = ? AND is_read = 0
+                `, [adminCheck.id, productId]);
+
+                if (!existingAlert) {
+                    await sendMessage(
+                        adminCheck.id,
+                        'stock_alert',
+                        '库存预警提醒',
+                        `商品【${product.name}】当前库存为 ${product.stock} 件，已低于预警阈值 ${alertThreshold} 件，请及时补货！`,
+                        productId
+                    );
+                }
+            }
+        }
+    } catch (error) {
+        console.error('Check stock alert error:', error);
+    }
+}
+
+async function notifySubscribers(productId) {
+    try {
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product || product.stock <= 0) return;
+
+        const subscribers = await allQuery(`
+            SELECT ss.*, u.username 
+            FROM stock_subscriptions ss
+            JOIN users u ON ss.user_id = u.id
+            WHERE ss.product_id = ?
+        `, [productId]);
+
+        for (const sub of subscribers) {
+            await sendMessage(
+                sub.user_id,
+                'stock_arrival',
+                '商品到货通知',
+                `您订阅的商品【${product.name}】已到货，当前库存 ${product.stock} 件，快来抢购吧！`,
+                productId
+            );
+        }
+
+        await runQuery('DELETE FROM stock_subscriptions WHERE product_id = ?', [productId]);
+    } catch (error) {
+        console.error('Notify subscribers error:', error);
+    }
+}
+
+async function handleStockChange(productId, oldStock, newStock) {
+    if (oldStock > 0 && newStock <= 0) {
+        return;
+    }
+
+    if (oldStock <= 0 && newStock > 0) {
+        await notifySubscribers(productId);
+    }
+
+    if (newStock > 0) {
+        await checkStockAlert(productId);
+    }
+}
+
+app.get('/api/stock-alert/threshold/:productId', isAdmin, async (req, res) => {
+    try {
+        const productId = req.params.productId;
+        const threshold = await getQuery(`
+            SELECT * FROM stock_alert_thresholds WHERE product_id = ?
+        `, [productId]);
+
+        if (threshold) {
+            res.json(threshold);
+        } else {
+            res.json({ product_id: productId, threshold: 10 });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '获取预警阈值失败' });
+    }
+});
+
+app.put('/api/stock-alert/threshold', isAdmin, async (req, res) => {
+    try {
+        const { product_id, threshold } = req.body;
+
+        if (!product_id || threshold === undefined || threshold < 0) {
+            return res.status(400).json({ error: '参数错误' });
+        }
+
+        const existing = await getQuery(`
+            SELECT * FROM stock_alert_thresholds WHERE product_id = ?
+        `, [product_id]);
+
+        if (existing) {
+            await runQuery(`
+                UPDATE stock_alert_thresholds 
+                SET threshold = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE product_id = ?
+            `, [threshold, product_id]);
+        } else {
+            await runQuery(`
+                INSERT INTO stock_alert_thresholds (product_id, threshold)
+                VALUES (?, ?)
+            `, [product_id, threshold]);
+        }
+
+        await checkStockAlert(product_id);
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '设置预警阈值失败' });
+    }
+});
+
+app.get('/api/messages', isAuthenticated, async (req, res) => {
+    try {
+        const messages = await allQuery(`
+            SELECT m.*, p.name as product_name, p.image as product_image
+            FROM messages m
+            LEFT JOIN products p ON m.product_id = p.id
+            WHERE m.user_id = ?
+            ORDER BY m.created_at DESC
+        `, [req.session.userId]);
+
+        res.json(messages);
+    } catch (error) {
+        res.status(500).json({ error: '获取消息列表失败' });
+    }
+});
+
+app.get('/api/messages/unread-count', isAuthenticated, async (req, res) => {
+    try {
+        const result = await getQuery(`
+            SELECT COUNT(*) as count FROM messages 
+            WHERE user_id = ? AND is_read = 0
+        `, [req.session.userId]);
+
+        res.json({ count: result.count });
+    } catch (error) {
+        res.status(500).json({ error: '获取未读消息数失败' });
+    }
+});
+
+app.put('/api/messages/:id/read', isAuthenticated, async (req, res) => {
+    try {
+        const messageId = req.params.id;
+        const result = await runQuery(`
+            UPDATE messages SET is_read = 1 
+            WHERE id = ? AND user_id = ?
+        `, [messageId, req.session.userId]);
+
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '消息不存在' });
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '标记消息已读失败' });
+    }
+});
+
+app.put('/api/messages/read-all', isAuthenticated, async (req, res) => {
+    try {
+        await runQuery(`
+            UPDATE messages SET is_read = 1 
+            WHERE user_id = ? AND is_read = 0
+        `, [req.session.userId]);
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '标记所有消息已读失败' });
+    }
+});
+
+app.post('/api/subscriptions', isAuthenticated, async (req, res) => {
+    try {
+        const { product_id } = req.body;
+
+        if (!product_id) {
+            return res.status(400).json({ error: '商品ID不能为空' });
+        }
+
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [product_id]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        if (product.stock > 0) {
+            return res.status(400).json({ error: '商品有库存，无需订阅' });
+        }
+
+        try {
+            await runQuery(`
+                INSERT INTO stock_subscriptions (user_id, product_id)
+                VALUES (?, ?)
+            `, [req.session.userId, product_id]);
+
+            res.json({ success: true, message: '订阅成功，到货后将通知您' });
+        } catch (error) {
+            if (error.message.includes('UNIQUE constraint')) {
+                res.json({ success: true, message: '您已订阅此商品' });
+            } else {
+                throw error;
+            }
+        }
+    } catch (error) {
+        res.status(500).json({ error: '订阅失败' });
+    }
+});
+
+app.delete('/api/subscriptions/:productId', isAuthenticated, async (req, res) => {
+    try {
+        const productId = req.params.productId;
+        const result = await runQuery(`
+            DELETE FROM stock_subscriptions 
+            WHERE user_id = ? AND product_id = ?
+        `, [req.session.userId, productId]);
+
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '未找到订阅记录' });
+        }
+
+        res.json({ success: true, message: '已取消订阅' });
+    } catch (error) {
+        res.status(500).json({ error: '取消订阅失败' });
+    }
+});
+
+app.get('/api/subscriptions/check/:productId', isAuthenticated, async (req, res) => {
+    try {
+        const productId = req.params.productId;
+        const subscription = await getQuery(`
+            SELECT * FROM stock_subscriptions 
+            WHERE user_id = ? AND product_id = ?
+        `, [req.session.userId, productId]);
+
+        res.json({ is_subscribed: !!subscription });
+    } catch (error) {
+        res.status(500).json({ error: '检查订阅状态失败' });
+    }
+});
+
+app.get('/api/subscriptions', isAuthenticated, async (req, res) => {
+    try {
+        const subscriptions = await allQuery(`
+            SELECT ss.*, p.name as product_name, p.image as product_image, p.price, p.stock
+            FROM stock_subscriptions ss
+            JOIN products p ON ss.product_id = p.id
+            WHERE ss.user_id = ?
+            ORDER BY ss.created_at DESC
+        `, [req.session.userId]);
+
+        res.json(subscriptions);
+    } catch (error) {
+        res.status(500).json({ error: '获取订阅列表失败' });
+    }
+});
+
 app.post('/api/cart/merge', isAuthenticated, async (req, res) => {
     try {
         if (!req.session.sessionId) {
@@ -669,6 +970,12 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
+        const stockChanges = cartItems.map(item => ({
+            product_id: item.product_id,
+            oldStock: item.stock,
+            newStock: item.stock - item.quantity
+        }));
+
         await runQuery('BEGIN TRANSACTION');
 
         try {
@@ -690,6 +997,10 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
 
             await runQuery('COMMIT');
+
+            for (const change of stockChanges) {
+                await handleStockChange(change.product_id, change.oldStock, change.newStock);
+            }
 
             const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
             res.json({ 
