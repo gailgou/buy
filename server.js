@@ -5,6 +5,8 @@ const bcrypt = require('bcryptjs');
 const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
+const http = require('http');
+const WebSocket = require('ws');
 const { runQuery, getQuery, allQuery } = require('./database');
 
 const app = express();
@@ -713,7 +715,376 @@ app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-app.listen(PORT, () => {
+const MERCHANT_ID = 1;
+
+async function enrichMessageWithRelatedInfo(message) {
+    if (!message) return null;
+
+    const enrichedMessage = { ...message };
+
+    if (message.message_type === 'product' && message.related_id) {
+        const product = await getQuery(`
+            SELECT id, name, image, price, stock, description
+            FROM products WHERE id = ?
+        `, [message.related_id]);
+        
+        if (product) {
+            enrichedMessage.product_id = product.id;
+            enrichedMessage.product_name = product.name;
+            enrichedMessage.product_image = product.image;
+            enrichedMessage.product_price = product.price;
+            enrichedMessage.product_description = product.description;
+        }
+    } else if (message.message_type === 'order' && message.related_id) {
+        const order = await getQuery(`
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ?
+        `, [message.related_id]);
+        
+        if (order) {
+            enrichedMessage.product_id = order.product_id;
+            enrichedMessage.product_name = order.product_name;
+            enrichedMessage.product_image = order.product_image;
+            enrichedMessage.quantity = order.quantity;
+            enrichedMessage.total_price = order.total_price;
+            enrichedMessage.order_status = order.status;
+        }
+    }
+
+    return enrichedMessage;
+}
+
+async function enrichMessagesWithRelatedInfo(messages) {
+    const enrichedMessages = [];
+    for (const message of messages) {
+        const enriched = await enrichMessageWithRelatedInfo(message);
+        if (enriched) {
+            enrichedMessages.push(enriched);
+        }
+    }
+    return enrichedMessages;
+}
+
+app.get('/api/conversations', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const isAdmin = req.session.isAdmin;
+
+        let conversations;
+        if (isAdmin) {
+            conversations = await allQuery(`
+                SELECT c.*, u.username as user_name
+                FROM conversations c
+                JOIN users u ON c.user_id = u.id
+                WHERE c.merchant_id = ?
+                ORDER BY c.updated_at DESC
+            `, [MERCHANT_ID]);
+        } else {
+            conversations = await allQuery(`
+                SELECT c.*, u.username as merchant_name
+                FROM conversations c
+                JOIN users u ON c.merchant_id = u.id
+                WHERE c.user_id = ?
+                ORDER BY c.updated_at DESC
+            `, [userId]);
+        }
+
+        res.json(conversations);
+    } catch (error) {
+        console.error('Get conversations error:', error);
+        res.status(500).json({ error: '获取会话列表失败' });
+    }
+});
+
+app.get('/api/conversations/:id/messages', isAuthenticated, async (req, res) => {
+    try {
+        const conversationId = req.params.id;
+        const userId = req.session.userId;
+        const isAdmin = req.session.isAdmin;
+
+        const conversation = await getQuery(`
+            SELECT * FROM conversations WHERE id = ?
+        `, [conversationId]);
+
+        if (!conversation) {
+            return res.status(404).json({ error: '会话不存在' });
+        }
+
+        if (!isAdmin && conversation.user_id !== userId) {
+            return res.status(403).json({ error: '无权访问此会话' });
+        }
+
+        if (isAdmin && conversation.merchant_id !== MERCHANT_ID) {
+            return res.status(403).json({ error: '无权访问此会话' });
+        }
+
+        const messages = await allQuery(`
+            SELECT m.*, u.username as sender_name
+            FROM messages m
+            JOIN users u ON m.sender_id = u.id
+            WHERE m.conversation_id = ?
+            ORDER BY m.created_at ASC
+        `, [conversationId]);
+
+        if (!isAdmin) {
+            await runQuery(`
+                UPDATE messages SET is_read = 1 
+                WHERE conversation_id = ? AND sender_id = ? AND is_read = 0
+            `, [conversationId, MERCHANT_ID]);
+            
+            await runQuery(`
+                UPDATE conversations SET unread_count = 0 
+                WHERE id = ?
+            `, [conversationId]);
+        }
+
+        const enrichedMessages = await enrichMessagesWithRelatedInfo(messages);
+        res.json(enrichedMessages);
+    } catch (error) {
+        console.error('Get messages error:', error);
+        res.status(500).json({ error: '获取消息列表失败' });
+    }
+});
+
+app.post('/api/conversations', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const isAdmin = req.session.isAdmin;
+        const { merchant_id, initial_message, related_type, related_id } = req.body;
+
+        const targetMerchantId = merchant_id || MERCHANT_ID;
+
+        let conversation = await getQuery(`
+            SELECT * FROM conversations 
+            WHERE user_id = ? AND merchant_id = ?
+        `, [userId, targetMerchantId]);
+
+        if (!conversation) {
+            const result = await runQuery(`
+                INSERT INTO conversations (user_id, merchant_id, last_message, unread_count)
+                VALUES (?, ?, ?, 0)
+            `, [userId, targetMerchantId, '']);
+            
+            conversation = await getQuery(`
+                SELECT * FROM conversations WHERE id = ?
+            `, [result.lastID]);
+        }
+
+        if (initial_message) {
+            const messageType = related_type && related_id ? related_type : 'text';
+            const result = await runQuery(`
+                INSERT INTO messages (conversation_id, sender_id, sender_type, content, message_type, related_id, related_type, is_read)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+            `, [
+                conversation.id, 
+                userId, 
+                'user', 
+                initial_message, 
+                messageType,
+                related_id || null,
+                related_type || null
+            ]);
+
+            let message = await getQuery(`
+                SELECT m.*, u.username as sender_name
+                FROM messages m
+                JOIN users u ON m.sender_id = u.id
+                WHERE m.id = ?
+            `, [result.lastID]);
+
+            message = await enrichMessageWithRelatedInfo(message);
+
+            await runQuery(`
+                UPDATE conversations 
+                SET last_message = ?, updated_at = CURRENT_TIMESTAMP, unread_count = unread_count + 1
+                WHERE id = ?
+            `, [initial_message, conversation.id]);
+
+            broadcastMessage(message, conversation);
+
+            res.json({ 
+                success: true, 
+                conversation: conversation,
+                message: message 
+            });
+        } else {
+            res.json({ success: true, conversation: conversation });
+        }
+    } catch (error) {
+        console.error('Create conversation error:', error);
+        res.status(500).json({ error: '创建会话失败' });
+    }
+});
+
+app.post('/api/messages', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const isAdmin = req.session.isAdmin;
+        const { conversation_id, content, message_type, related_id, related_type } = req.body;
+
+        if (!conversation_id || !content) {
+            return res.status(400).json({ error: '会话ID和消息内容不能为空' });
+        }
+
+        const conversation = await getQuery(`
+            SELECT * FROM conversations WHERE id = ?
+        `, [conversation_id]);
+
+        if (!conversation) {
+            return res.status(404).json({ error: '会话不存在' });
+        }
+
+        if (!isAdmin && conversation.user_id !== userId) {
+            return res.status(403).json({ error: '无权访问此会话' });
+        }
+
+        if (isAdmin && conversation.merchant_id !== MERCHANT_ID) {
+            return res.status(403).json({ error: '无权访问此会话' });
+        }
+
+        const senderType = isAdmin ? 'merchant' : 'user';
+        const result = await runQuery(`
+            INSERT INTO messages (conversation_id, sender_id, sender_type, content, message_type, related_id, related_type, is_read)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+        `, [
+            conversation_id, 
+            userId, 
+            senderType, 
+            content, 
+            message_type || 'text',
+            related_id || null,
+            related_type || null
+        ]);
+
+        let message = await getQuery(`
+            SELECT m.*, u.username as sender_name
+            FROM messages m
+            JOIN users u ON m.sender_id = u.id
+            WHERE m.id = ?
+        `, [result.lastID]);
+
+        message = await enrichMessageWithRelatedInfo(message);
+
+        await runQuery(`
+            UPDATE conversations 
+            SET last_message = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        `, [content, conversation_id]);
+
+        broadcastMessage(message, conversation);
+
+        res.json({ success: true, message: message });
+    } catch (error) {
+        console.error('Send message error:', error);
+        res.status(500).json({ error: '发送消息失败' });
+    }
+});
+
+app.get('/api/products/:id/info', async (req, res) => {
+    try {
+        const productId = req.params.id;
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        
+        if (product) {
+            res.json(product);
+        } else {
+            res.status(404).json({ error: '商品不存在' });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '获取商品信息失败' });
+    }
+});
+
+app.get('/api/orders/:id/info', isAuthenticated, async (req, res) => {
+    try {
+        const orderId = req.params.id;
+        const userId = req.session.userId;
+        const isAdmin = req.session.isAdmin;
+
+        let query = `
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ?
+        `;
+        
+        let params = [orderId];
+        
+        if (!isAdmin) {
+            query += ' AND o.user_id = ?';
+            params.push(userId);
+        }
+
+        const order = await getQuery(query, params);
+        
+        if (order) {
+            res.json(order);
+        } else {
+            res.status(404).json({ error: '订单不存在' });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '获取订单信息失败' });
+    }
+});
+
+const server = http.createServer(app);
+const wss = new WebSocket.Server({ server });
+
+const userConnections = new Map();
+
+wss.on('connection', (ws, req) => {
+    console.log('New WebSocket connection');
+    
+    ws.on('message', async (message) => {
+        try {
+            const data = JSON.parse(message);
+            
+            if (data.type === 'auth') {
+                const userId = data.userId;
+                userConnections.set(userId, ws);
+                ws.userId = userId;
+                console.log(`User ${userId} connected to WebSocket`);
+            }
+        } catch (error) {
+            console.error('WebSocket message error:', error);
+        }
+    });
+
+    ws.on('close', () => {
+        if (ws.userId) {
+            userConnections.delete(ws.userId);
+            console.log(`User ${ws.userId} disconnected from WebSocket`);
+        }
+    });
+});
+
+function broadcastMessage(message, conversation) {
+    const userWs = userConnections.get(conversation.user_id);
+    if (userWs && userWs.readyState === WebSocket.OPEN) {
+        userWs.send(JSON.stringify({
+            type: 'message',
+            message: message,
+            conversation: conversation
+        }));
+    }
+
+    const merchantWs = userConnections.get(conversation.merchant_id);
+    if (merchantWs && merchantWs.readyState === WebSocket.OPEN) {
+        merchantWs.send(JSON.stringify({
+            type: 'message',
+            message: message,
+            conversation: conversation
+        }));
+    }
+
+    console.log('Broadcasted message:', message.id);
+}
+
+server.listen(PORT, () => {
     console.log(`电商网站服务器运行在 http://localhost:${PORT}`);
+    console.log(`WebSocket 服务器运行在 ws://localhost:${PORT}`);
     console.log('默认管理员账号: admin / admin123');
+    console.log('商家ID: ' + MERCHANT_ID);
 });

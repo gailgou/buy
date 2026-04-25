@@ -7,6 +7,11 @@ let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
 
+let ws = null;
+let currentConversation = null;
+let conversations = [];
+let messages = [];
+
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
     loadProducts();
@@ -55,6 +60,9 @@ function setLoggedInUser(user) {
     } else {
         document.getElementById('admin-btn').style.display = 'none';
     }
+
+    connectWebSocket();
+    loadUnreadCount();
 }
 
 function showPage(page) {
@@ -67,6 +75,8 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+    } else if (page === 'messages') {
+        loadConversations();
     }
 }
 
@@ -288,7 +298,13 @@ function renderProducts(products, containerId, isAdmin) {
                         <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
                     </div>
                 ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    <div class="product-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    </div>
+                    <button class="btn btn-secondary btn-block contact-seller-btn" onclick="event.stopPropagation(); contactSellerFromProduct(${product.id})">
+                        💬 联系卖家
+                    </button>
                 `}
             </div>
         </div>
@@ -508,11 +524,14 @@ function renderOrders(orders) {
             </div>
             <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
             <span class="order-total">¥${order.total_price.toFixed(2)}</span>
-            ${order.status === 'unpaid' ? `
-                <div class="order-actions">
+            <div class="order-actions">
+                ${order.status === 'unpaid' ? `
                     <button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price})">去付款</button>
-                </div>
-            ` : ''}
+                ` : ''}
+                <button class="btn btn-secondary" onclick="contactSellerFromOrder(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}')">
+                    💬 联系商家
+                </button>
+            </div>
         </div>
     `).join('');
 }
@@ -1093,45 +1112,6 @@ async function payCartCheckout() {
     }
 }
 
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
-}
-
 async function quickAddToCart(productId) {
     const result = await addToCart(productId, 1);
     
@@ -1157,5 +1137,598 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'messages') {
+        loadConversations();
+    }
+}
+
+function connectWebSocket() {
+    if (!currentUser) return;
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${protocol}//${window.location.host}`;
+    
+    ws = new WebSocket(wsUrl);
+
+    ws.onopen = () => {
+        console.log('WebSocket connected');
+        ws.send(JSON.stringify({
+            type: 'auth',
+            userId: currentUser.id
+        }));
+    };
+
+    ws.onmessage = (event) => {
+        try {
+            const data = JSON.parse(event.data);
+            handleWebSocketMessage(data);
+        } catch (error) {
+            console.error('WebSocket message parse error:', error);
+        }
+    };
+
+    ws.onclose = () => {
+        console.log('WebSocket disconnected');
+        setTimeout(connectWebSocket, 3000);
+    };
+
+    ws.onerror = (error) => {
+        console.error('WebSocket error:', error);
+    };
+}
+
+function handleWebSocketMessage(data) {
+    if (data.type === 'message') {
+        const message = data.message;
+        const conversation = data.conversation;
+
+        if (message.sender_id !== currentUser.id) {
+            if (currentConversation && currentConversation.id === message.conversation_id) {
+                messages.push(message);
+                renderMessages();
+            }
+        }
+
+        updateConversationInList(conversation);
+        loadUnreadCount();
+    }
+}
+
+function updateConversationInList(updatedConversation) {
+    const index = conversations.findIndex(c => c.id === updatedConversation.id);
+    if (index !== -1) {
+        conversations[index] = { ...conversations[index], ...updatedConversation };
+    } else {
+        conversations.unshift(updatedConversation);
+    }
+    renderConversations();
+}
+
+async function loadUnreadCount() {
+    if (!currentUser) return;
+
+    try {
+        const response = await fetch('/api/conversations');
+        if (response.ok) {
+            const convs = await response.json();
+            const totalUnread = convs.reduce((sum, c) => sum + (c.unread_count || 0), 0);
+            
+            const badge = document.getElementById('message-count');
+            if (badge) {
+                if (totalUnread > 0) {
+                    badge.textContent = totalUnread;
+                    badge.style.display = 'inline-block';
+                } else {
+                    badge.style.display = 'none';
+                }
+            }
+        }
+    } catch (error) {
+        console.error('Load unread count error:', error);
+    }
+}
+
+async function loadConversations() {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+
+    try {
+        const response = await fetch('/api/conversations');
+        if (response.ok) {
+            conversations = await response.json();
+            renderConversations();
+        }
+    } catch (error) {
+        console.error('Load conversations error:', error);
+        showToast('加载会话列表失败');
+    }
+}
+
+function renderConversations() {
+    const listContainer = document.getElementById('conversations-list');
+    const emptyNotice = document.getElementById('no-conversations');
+
+    if (conversations.length === 0) {
+        listContainer.innerHTML = '';
+        emptyNotice.style.display = 'flex';
+        return;
+    }
+
+    emptyNotice.style.display = 'none';
+
+    listContainer.innerHTML = conversations.map(conv => {
+        const displayName = currentUser.is_admin ? (conv.user_name || '用户') : (conv.merchant_name || '商家客服');
+        const isActive = currentConversation && currentConversation.id === conv.id;
+
+        return `
+            <div class="conversation-item ${isActive ? 'active' : ''}" 
+                 onclick="openConversation(${conv.id}, '${displayName.replace(/'/g, "\\'")}')">
+                <div class="conversation-avatar">
+                    ${displayName.charAt(0).toUpperCase()}
+                </div>
+                <div class="conversation-info">
+                    <div class="conversation-name">${displayName}</div>
+                    <div class="conversation-last-message">
+                        ${conv.last_message || '暂无消息'}
+                    </div>
+                </div>
+                <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
+                    <div class="conversation-time">
+                        ${conv.updated_at ? formatTime(conv.updated_at) : ''}
+                    </div>
+                    ${conv.unread_count > 0 ? `
+                        <span class="conversation-unread">${conv.unread_count}</span>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function formatTime(datetime) {
+    const date = new Date(datetime);
+    const now = new Date();
+    const diff = now - date;
+    
+    if (diff < 60000) return '刚刚';
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`;
+    if (diff < 86400000) return date.getHours().toString().padStart(2, '0') + ':' + date.getMinutes().toString().padStart(2, '0');
+    if (diff < 604800000) {
+        const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+        return weekdays[date.getDay()];
+    }
+    return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+async function openConversation(conversationId, displayName) {
+    currentConversation = conversations.find(c => c.id === conversationId);
+    
+    if (!currentConversation) {
+        showToast('会话不存在');
+        return;
+    }
+
+    document.getElementById('chat-title').textContent = displayName;
+    document.getElementById('chat-empty').style.display = 'none';
+    document.getElementById('chat-window').style.display = 'flex';
+
+    renderConversations();
+    await loadMessages();
+}
+
+async function loadMessages() {
+    if (!currentConversation) return;
+
+    try {
+        const response = await fetch(`/api/conversations/${currentConversation.id}/messages`);
+        if (response.ok) {
+            messages = await response.json();
+            renderMessages();
+            loadUnreadCount();
+        }
+    } catch (error) {
+        console.error('Load messages error:', error);
+        showToast('加载消息失败');
+    }
+}
+
+function renderMessages() {
+    const container = document.getElementById('chat-messages');
+    if (!container) return;
+
+    container.innerHTML = messages.map(msg => renderMessage(msg)).join('');
+    
+    setTimeout(() => {
+        container.scrollTop = container.scrollHeight;
+    }, 50);
+}
+
+function renderMessage(message) {
+    const isSent = message.sender_id === currentUser.id;
+    const senderName = message.sender_name || (isSent ? '我' : '对方');
+
+    let contentHtml = '';
+
+    if (message.message_type === 'product') {
+        contentHtml = `
+            <div class="message-product-card" onclick="viewProduct(${message.related_id})">
+                <img src="${message.product_image || ''}" 
+                     alt="${message.product_name || ''}" 
+                     class="message-product-image"
+                     onerror="this.style.display='none'">
+                <div class="message-product-info">
+                    <div class="message-product-name">${message.product_name || '商品'}</div>
+                    <div class="message-product-price">¥${(message.product_price || 0).toFixed(2)}</div>
+                </div>
+            </div>
+        `;
+    } else if (message.message_type === 'order') {
+        contentHtml = `
+            <div class="message-order-card" onclick="showPage('orders')">
+                <div class="message-order-header">
+                    <span class="message-order-id">订单 #${message.related_id || ''}</span>
+                    <span class="message-order-status ${message.order_status || 'unpaid'}">
+                        ${message.order_status === 'paid' ? '已付款' : '未付款'}
+                    </span>
+                </div>
+                <div class="message-order-product">
+                    <img src="${message.product_image || ''}" 
+                         alt="${message.product_name || ''}" 
+                         class="message-order-product-img"
+                         onerror="this.style.display='none'">
+                    <div class="message-order-product-info">
+                        <div class="message-order-product-name">${message.product_name || '商品'}</div>
+                        <div class="message-order-quantity">数量: ${message.quantity || 1} 件</div>
+                    </div>
+                </div>
+                <div class="message-order-total">
+                    合计: ¥${(message.total_price || 0).toFixed(2)}
+                </div>
+            </div>
+        `;
+    } else {
+        contentHtml = `<div class="message-content">${escapeHtml(message.content)}</div>`;
+    }
+
+    return `
+        <div class="message-item ${isSent ? 'sent' : 'received'}">
+            <div class="message-avatar">
+                ${senderName.charAt(0).toUpperCase()}
+            </div>
+            <div class="message-content-wrapper">
+                ${contentHtml}
+                <div class="message-time">${formatTime(message.created_at)}</div>
+            </div>
+        </div>
+    `;
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+async function sendChatMessage() {
+    const input = document.getElementById('chat-input');
+    const content = input.value.trim();
+
+    if (!content || !currentConversation) return;
+
+    input.value = '';
+
+    try {
+        const response = await fetch('/api/messages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                conversation_id: currentConversation.id,
+                content: content,
+                message_type: 'text'
+            })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            messages.push(data.message);
+            renderMessages();
+            
+            const conv = conversations.find(c => c.id === currentConversation.id);
+            if (conv) {
+                conv.last_message = content;
+                conv.updated_at = data.message.created_at;
+                renderConversations();
+            }
+        } else {
+            showToast(data.error || '发送失败');
+        }
+    } catch (error) {
+        console.error('Send message error:', error);
+        showToast('发送失败，请重试');
+    }
+}
+
+function handleChatKeypress(event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        sendChatMessage();
+    }
+}
+
+async function contactSellerFromProduct(productId) {
+    if (!currentUser) {
+        showToast('请先登录');
+        hideModal('product');
+        showModal('login');
+        return;
+    }
+
+    try {
+        const product = currentProduct;
+        
+        const initialMessage = `我对商品「${product.name}」感兴趣，价格 ¥${product.price.toFixed(2)}`;
+
+        const response = await fetch('/api/conversations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                initial_message: initialMessage,
+                related_type: 'product',
+                related_id: productId
+            })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            hideModal('product');
+            
+            currentConversation = data.conversation;
+            if (data.message) {
+                messages = [data.message];
+            }
+
+            const displayName = currentUser.is_admin ? '用户' : '商家客服';
+            document.getElementById('chat-title').textContent = displayName;
+            document.getElementById('chat-empty').style.display = 'none';
+            document.getElementById('chat-window').style.display = 'flex';
+
+            showPage('messages');
+            renderMessages();
+            loadConversations();
+        } else {
+            showToast(data.error || '创建会话失败');
+        }
+    } catch (error) {
+        console.error('Contact seller error:', error);
+        showToast('联系卖家失败，请重试');
+    }
+}
+
+async function contactSellerFromOrder(orderId, productId, productName) {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+
+    try {
+        const initialMessage = `我想咨询订单 #${orderId} 相关问题，商品：${productName}`;
+
+        const response = await fetch('/api/conversations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                initial_message: initialMessage,
+                related_type: 'order',
+                related_id: orderId
+            })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            currentConversation = data.conversation;
+            if (data.message) {
+                messages = [data.message];
+            }
+
+            const displayName = currentUser.is_admin ? '用户' : '商家客服';
+            document.getElementById('chat-title').textContent = displayName;
+            document.getElementById('chat-empty').style.display = 'none';
+            document.getElementById('chat-window').style.display = 'flex';
+
+            showPage('messages');
+            renderMessages();
+            loadConversations();
+        } else {
+            showToast(data.error || '创建会话失败');
+        }
+    } catch (error) {
+        console.error('Contact seller error:', error);
+        showToast('联系商家失败，请重试');
+    }
+}
+
+function showSendOptions() {
+    const menu = document.getElementById('send-options-menu');
+    menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
+}
+
+async function sendProductLink() {
+    if (!currentConversation) {
+        showToast('请先选择一个会话');
+        return;
+    }
+
+    document.getElementById('send-options-menu').style.display = 'none';
+
+    try {
+        const response = await fetch('/api/products');
+        const products = await response.json();
+        
+        document.getElementById('select-product-list').innerHTML = products.map(product => `
+            <div class="select-item-card" onclick="selectProductToSend(${product.id}, '${product.name.replace(/'/g, "\\'")}', ${product.price}, '${(product.image || '').replace(/'/g, "\\'")}')">
+                <img src="${product.image || ''}" 
+                     alt="${product.name}" 
+                     class="select-item-image"
+                     onerror="this.style.display='none'">
+                <div class="select-item-info">
+                    <div class="select-item-name">${product.name}</div>
+                    <div class="select-item-price">¥${product.price.toFixed(2)}</div>
+                    <div class="select-item-stock">库存: ${product.stock} 件</div>
+                </div>
+            </div>
+        `).join('');
+
+        showModal('select-product');
+    } catch (error) {
+        console.error('Load products error:', error);
+        showToast('加载商品列表失败');
+    }
+}
+
+async function selectProductToSend(productId, productName, productPrice, productImage) {
+    hideModal('select-product');
+
+    const content = `【商品链接】${productName} - ¥${productPrice.toFixed(2)}`;
+
+    try {
+        const response = await fetch('/api/messages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                conversation_id: currentConversation.id,
+                content: content,
+                message_type: 'product',
+                related_id: productId,
+                related_type: 'product'
+            })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            const message = {
+                ...data.message,
+                product_id: productId,
+                product_name: productName,
+                product_price: productPrice,
+                product_image: productImage
+            };
+            messages.push(message);
+            renderMessages();
+            
+            const conv = conversations.find(c => c.id === currentConversation.id);
+            if (conv) {
+                conv.last_message = content;
+                conv.updated_at = data.message.created_at;
+                renderConversations();
+            }
+        } else {
+            showToast(data.error || '发送失败');
+        }
+    } catch (error) {
+        console.error('Send product error:', error);
+        showToast('发送失败，请重试');
+    }
+}
+
+async function sendOrderInfo() {
+    if (!currentConversation) {
+        showToast('请先选择一个会话');
+        return;
+    }
+
+    document.getElementById('send-options-menu').style.display = 'none';
+
+    try {
+        const response = await fetch('/api/orders');
+        const orders = await response.json();
+        
+        if (orders.length === 0) {
+            showToast('暂无订单');
+            return;
+        }
+
+        document.getElementById('select-order-list').innerHTML = orders.map(order => `
+            <div class="select-item-card" onclick="selectOrderToSend(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.quantity}, ${order.total_price}, '${order.status}', '${(order.product_image || '').replace(/'/g, "\\'")}')">
+                <img src="${order.product_image || ''}" 
+                     alt="${order.product_name}" 
+                     class="select-item-image"
+                     onerror="this.style.display='none'">
+                <div class="select-item-info">
+                    <div class="select-item-order-info">
+                        <span class="select-item-order-id">订单 #${order.id}</span>
+                        <span class="select-item-order-status status-${order.status}">
+                            ${order.status === 'paid' ? '已付款' : '未付款'}
+                        </span>
+                    </div>
+                    <div class="select-item-name">${order.product_name}</div>
+                    <div class="select-item-price">合计: ¥${order.total_price.toFixed(2)}</div>
+                    <div style="font-size: 13px; color: #7f8c8d; margin-top: 4px;">
+                        数量: ${order.quantity} 件 | ${new Date(order.created_at).toLocaleDateString('zh-CN')}
+                    </div>
+                </div>
+            </div>
+        `).join('');
+
+        showModal('select-order');
+    } catch (error) {
+        console.error('Load orders error:', error);
+        showToast('加载订单列表失败');
+    }
+}
+
+async function selectOrderToSend(orderId, productId, productName, quantity, totalPrice, status, productImage) {
+    hideModal('select-order');
+
+    const content = `【订单信息】订单 #${orderId} - ${productName}，合计 ¥${totalPrice.toFixed(2)}`;
+
+    try {
+        const response = await fetch('/api/messages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                conversation_id: currentConversation.id,
+                content: content,
+                message_type: 'order',
+                related_id: orderId,
+                related_type: 'order'
+            })
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            const message = {
+                ...data.message,
+                related_id: orderId,
+                product_id: productId,
+                product_name: productName,
+                product_image: productImage,
+                quantity: quantity,
+                total_price: totalPrice,
+                order_status: status
+            };
+            messages.push(message);
+            renderMessages();
+            
+            const conv = conversations.find(c => c.id === currentConversation.id);
+            if (conv) {
+                conv.last_message = content;
+                conv.updated_at = data.message.created_at;
+                renderConversations();
+            }
+        } else {
+            showToast(data.error || '发送失败');
+        }
+    } catch (error) {
+        console.error('Send order error:', error);
+        showToast('发送失败，请重试');
     }
 }
