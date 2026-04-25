@@ -260,15 +260,19 @@ app.delete('/api/products/:id', isAdmin, async (req, res) => {
 app.get('/api/orders', isAuthenticated, async (req, res) => {
     try {
         const orders = await allQuery(`
-            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price,
+                   go.id as group_order_id, go.status as group_order_status, go.required_people, go.current_people
             FROM orders o
             JOIN products p ON o.product_id = p.id
+            LEFT JOIN group_participants gp ON o.id = gp.order_id
+            LEFT JOIN group_orders go ON gp.group_order_id = go.id
             WHERE o.user_id = ?
             ORDER BY o.created_at DESC
         `, [req.session.userId]);
 
         res.json(orders);
     } catch (error) {
+        console.error('Get orders error:', error);
         res.status(500).json({ error: '获取订单列表失败' });
     }
 });
@@ -760,7 +764,56 @@ async function checkExpiredGroupOrders() {
     }
 }
 
+async function checkDisabledGroupDeals() {
+    try {
+        const now = formatDate(new Date());
+        
+        const activeGroupsOfDisabledDeals = await allQuery(`
+            SELECT go.*, gd.group_price, gd.required_people, gd.is_active, gd.end_time
+            FROM group_orders go
+            JOIN group_deals gd ON go.deal_id = gd.id
+            WHERE go.status = 'pending' 
+            AND (gd.is_active = 0 OR gd.end_time < ?)
+        `, [now]);
+
+        for (const group of activeGroupsOfDisabledDeals) {
+            await runQuery('BEGIN TRANSACTION');
+            try {
+                const participants = await allQuery(`
+                    SELECT gp.*, u.id as user_id, o.total_price
+                    FROM group_participants gp
+                    JOIN users u ON gp.user_id = u.id
+                    LEFT JOIN orders o ON gp.order_id = o.id
+                    WHERE gp.group_order_id = ? AND gp.status = 'paid'
+                `, [group.id]);
+
+                for (const participant of participants) {
+                    if (participant.total_price > 0) {
+                        await runQuery('UPDATE users SET balance = balance + ? WHERE id = ?', 
+                            [participant.total_price, participant.user_id]);
+                    }
+                    if (participant.order_id) {
+                        await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['refunded', participant.order_id]);
+                    }
+                }
+
+                await runQuery('UPDATE group_participants SET status = ? WHERE group_order_id = ?', ['refunded', group.id]);
+                await runQuery('UPDATE group_orders SET status = ? WHERE id = ?', ['cancelled', group.id]);
+
+                await runQuery('COMMIT');
+                console.log(`拼团单 ${group.id} 因活动下架/结束，已自动退款`);
+            } catch (err) {
+                await runQuery('ROLLBACK');
+                console.error('处理下架拼团失败:', err);
+            }
+        }
+    } catch (err) {
+        console.error('检查下架拼团失败:', err);
+    }
+}
+
 setInterval(checkExpiredGroupOrders, 60000);
+setInterval(checkDisabledGroupDeals, 60000);
 
 app.get('/api/group-deals', async (req, res) => {
     try {
@@ -778,21 +831,23 @@ app.get('/api/group-deals', async (req, res) => {
 
         const result = [];
         for (const deal of deals) {
-            const activeGroups = await allQuery(`
-                SELECT go.*, 
-                       (SELECT COUNT(*) FROM group_participants gp WHERE gp.group_order_id = go.id AND gp.status = 'paid') as paid_count
-                FROM group_orders go
-                WHERE go.deal_id = ? AND go.status = 'pending'
+            const successGroups = await getQuery(`
+                SELECT COUNT(*) as count FROM group_orders WHERE deal_id = ? AND status = 'success'
             `, [deal.id]);
 
-            const totalJoined = activeGroups.reduce((sum, g) => sum + (g.paid_count || g.current_people), 0);
-            const remainingSlots = deal.stock - totalJoined;
+            const pendingGroups = await getQuery(`
+                SELECT COUNT(*) as count FROM group_orders WHERE deal_id = ? AND status = 'pending' AND expire_time > ?
+            `, [deal.id, now]);
+
+            const usedSlots = successGroups.count + pendingGroups.count;
+            const remainingSlots = deal.stock - usedSlots;
+            const progress = deal.stock > 0 ? Math.min(100, Math.round((usedSlots / deal.stock) * 100)) : 0;
 
             result.push({
                 ...deal,
-                total_joined: totalJoined,
+                total_joined: usedSlots,
                 remaining_slots: remainingSlots,
-                progress: Math.min(100, Math.round((totalJoined / deal.stock) * 100))
+                progress: progress
             });
         }
 
@@ -827,9 +882,9 @@ app.get('/api/group-deals/:id', async (req, res) => {
                    (SELECT COUNT(*) FROM group_participants gp WHERE gp.group_order_id = go.id AND gp.status = 'paid') as paid_count
             FROM group_orders go
             JOIN users u ON go.initiator_id = u.id
-            WHERE go.deal_id = ? AND go.status = 'pending'
+            WHERE go.deal_id = ? AND go.status = 'pending' AND go.expire_time > ?
             ORDER BY go.created_at DESC
-        `, [dealId]);
+        `, [dealId, now]);
 
         const groupsWithDetails = [];
         for (const group of activeGroups) {
@@ -847,13 +902,17 @@ app.get('/api/group-deals/:id', async (req, res) => {
             });
         }
 
-        const totalJoined = activeGroups.reduce((sum, g) => sum + (g.paid_count || g.current_people), 0);
-        const remainingSlots = deal.stock - totalJoined;
+        const successGroups = await getQuery(`
+            SELECT COUNT(*) as count FROM group_orders WHERE deal_id = ? AND status = 'success'
+        `, [dealId]);
+
+        const usedSlots = successGroups.count + activeGroups.length;
+        const remainingSlots = deal.stock - usedSlots;
 
         res.json({
             ...deal,
             active_groups: groupsWithDetails,
-            total_joined: totalJoined,
+            total_joined: usedSlots,
             remaining_slots: remainingSlots
         });
     } catch (error) {
@@ -1029,15 +1088,16 @@ app.post('/api/group-orders/create', isAuthenticated, async (req, res) => {
             });
         }
 
-        const activeGroups = await allQuery(`
-            SELECT go.*, 
-                   (SELECT COUNT(*) FROM group_participants gp WHERE gp.group_order_id = go.id AND gp.status = 'paid') as paid_count
-            FROM group_orders go
-            WHERE go.deal_id = ? AND go.status = 'pending'
+        const successGroups = await getQuery(`
+            SELECT COUNT(*) as count FROM group_orders WHERE deal_id = ? AND status = 'success'
         `, [deal_id]);
 
-        const totalJoined = activeGroups.reduce((sum, g) => sum + (g.paid_count || g.current_people), 0);
-        if (totalJoined >= deal.stock) {
+        const pendingGroups = await getQuery(`
+            SELECT COUNT(*) as count FROM group_orders WHERE deal_id = ? AND status = 'pending' AND expire_time > ?
+        `, [deal_id, now]);
+
+        const usedSlots = successGroups.count + pendingGroups.count;
+        if (usedSlots >= deal.stock) {
             return res.status(400).json({ error: '该拼团活动名额已满' });
         }
 

@@ -9,6 +9,7 @@ let currentCartTab = 'inStock';
 let currentGroupDeal = null;
 let currentAdminTab = 'products';
 let groupCountdownTimers = {};
+let pendingGroupOrder = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -510,8 +511,26 @@ function renderOrders(orders) {
         return;
     }
     
-    container.innerHTML = orders.map(order => `
-        <div class="order-card">
+    container.innerHTML = orders.map(order => {
+        const isGroupOrder = !!order.group_order_id;
+        let groupStatusText = '';
+        let groupStatusClass = '';
+        
+        if (isGroupOrder) {
+            const statusMap = {
+                'pending': { text: '拼团中', class: 'status-pending' },
+                'success': { text: '拼团成功', class: 'status-success' },
+                'failed': { text: '拼团失败', class: 'status-cancelled' },
+                'refunded': { text: '已退款', class: 'status-cancelled' }
+            };
+            const statusInfo = statusMap[order.group_order_status] || { text: '未知', class: '' };
+            groupStatusText = statusInfo.text;
+            groupStatusClass = statusInfo.class;
+        }
+
+        return `
+        <div class="order-card ${isGroupOrder ? 'group-order-card' : ''}">
+            ${isGroupOrder ? '<span class="group-order-label">拼团</span>' : ''}
             <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                  alt="${order.product_name}" class="order-image">
             <div class="order-info">
@@ -519,8 +538,12 @@ function renderOrders(orders) {
                 <p>订单号: #${order.id}</p>
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${isGroupOrder && order.group_order_status === 'pending' ? `<p style="color: #667eea; font-size: 13px;">已拼 ${order.current_people || 0}/${order.required_people || 0}人</p>` : ''}
             </div>
-            <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
+            <div class="order-status-group">
+                ${isGroupOrder ? `<span class="group-status ${groupStatusClass}">${groupStatusText}</span>` : ''}
+                <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
+            </div>
             <span class="order-total">¥${order.total_price.toFixed(2)}</span>
             ${order.status === 'unpaid' ? `
                 <div class="order-actions">
@@ -528,7 +551,8 @@ function renderOrders(orders) {
                 </div>
             ` : ''}
         </div>
-    `).join('');
+    `;
+    }).join('');
 }
 
 async function payOrderFromList(orderId, productId, productName, productPrice, quantity, totalPrice) {
@@ -1192,7 +1216,8 @@ function formatDateTimeForInput(dateStr) {
 
 function getCountdownText(expireTime) {
     const now = Date.now();
-    const expire = new Date(expireTime).getTime();
+    const expireStr = expireTime.replace(' ', 'T') + 'Z';
+    const expire = new Date(expireStr).getTime();
     const diff = expire - now;
     
     if (diff <= 0) {
@@ -1372,6 +1397,48 @@ function closeGroupDealDetail() {
     currentGroupDeal = null;
 }
 
+function showGroupCheckout(deal, groupOrderId = null) {
+    if (!currentUser) {
+        hideModal('group-deal-detail');
+        showModal('login');
+        return;
+    }
+
+    pendingGroupOrder = {
+        deal: deal,
+        groupOrderId: groupOrderId,
+        type: groupOrderId ? 'join' : 'start'
+    };
+
+    document.getElementById('group-checkout-image').src = deal.product_image || 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect fill="#f0f0f0" width="200" height="200"/><text x="100" y="110" text-anchor="middle" fill="#999">暂无图片</text></svg>';
+    document.getElementById('group-checkout-name').textContent = deal.product_name;
+    document.getElementById('group-checkout-price').textContent = deal.group_price.toFixed(2);
+    document.getElementById('group-checkout-type').textContent = groupOrderId ? '参与拼团' : `发起拼团（${deal.required_people}人成团）`;
+    document.getElementById('group-checkout-total').textContent = deal.group_price.toFixed(2);
+    document.getElementById('group-checkout-balance').textContent = currentUser.balance.toFixed(2);
+
+    const balanceRow = document.getElementById('group-balance-row');
+    const payBtn = document.getElementById('group-pay-btn');
+    const rechargeBtn = document.getElementById('group-recharge-btn');
+    const errorDiv = document.getElementById('group-checkout-error');
+
+    if (currentUser.balance < deal.group_price) {
+        document.getElementById('group-checkout-diff').textContent = (deal.group_price - currentUser.balance).toFixed(2);
+        balanceRow.style.display = 'flex';
+        payBtn.style.display = 'none';
+        rechargeBtn.style.display = 'inline-block';
+        errorDiv.style.display = 'none';
+    } else {
+        balanceRow.style.display = 'none';
+        payBtn.style.display = 'inline-block';
+        rechargeBtn.style.display = 'none';
+        errorDiv.style.display = 'none';
+    }
+
+    hideModal('group-deal-detail');
+    showModal('group-checkout');
+}
+
 async function startGroupBuy() {
     if (!currentUser) {
         hideModal('group-deal-detail');
@@ -1383,34 +1450,65 @@ async function startGroupBuy() {
         showToast('拼团活动数据异常');
         return;
     }
+
+    showGroupCheckout(currentGroupDeal);
+}
+
+async function confirmGroupPay() {
+    if (!pendingGroupOrder) {
+        showToast('拼团订单数据异常');
+        return;
+    }
+
+    const { deal, groupOrderId, type } = pendingGroupOrder;
     
     try {
-        const response = await fetch('/api/group-orders/create', {
+        let url, body;
+        
+        if (type === 'start') {
+            url = '/api/group-orders/create';
+            body = JSON.stringify({ deal_id: deal.id });
+        } else {
+            url = `/api/group-orders/${groupOrderId}/join`;
+            body = JSON.stringify({});
+        }
+
+        const response = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ deal_id: currentGroupDeal.id })
+            body: body
         });
         
         const data = await response.json();
         
         if (response.ok) {
-            hideModal('group-deal-detail');
+            hideModal('group-checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
-            showToast(`拼团成功！等待其他人参与`);
+            
+            if (type === 'start') {
+                showToast(`拼团成功！等待其他人参与`);
+            } else {
+                if (data.group_success) {
+                    showToast(`拼团成功！已凑齐${data.current_people}人`);
+                } else {
+                    showToast(`参与成功！等待成团`);
+                }
+            }
+            
+            pendingGroupOrder = null;
             loadGroupDeals();
             loadMyGroupOrders();
         } else {
             if (data.error === '余额不足') {
-                hideModal('group-deal-detail');
                 showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
             } else {
-                showToast(data.error || '发起拼团失败');
+                showToast(data.error || '拼团失败');
             }
         }
     } catch (error) {
-        console.error('Start group buy error:', error);
-        showToast('发起拼团失败，请重试');
+        console.error('Group pay error:', error);
+        showToast('支付失败，请重试');
     }
 }
 
@@ -1420,41 +1518,13 @@ async function joinGroupOrder(groupOrderId, groupPrice) {
         showModal('login');
         return;
     }
-    
-    try {
-        const response = await fetch(`/api/group-orders/${groupOrderId}/join`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-            hideModal('group-deal-detail');
-            currentUser.balance = data.new_balance;
-            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
-            
-            if (data.group_success) {
-                showToast(`拼团成功！已凑齐${data.current_people}人`);
-            } else {
-                showToast(`参与成功！等待成团`);
-            }
-            
-            loadGroupDeals();
-            loadMyGroupOrders();
-        } else {
-            if (data.error === '余额不足') {
-                hideModal('group-deal-detail');
-                showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
-            } else {
-                showToast(data.error || '参与拼团失败');
-            }
-        }
-    } catch (error) {
-        console.error('Join group error:', error);
-        showToast('参与拼团失败，请重试');
+
+    if (!currentGroupDeal) {
+        showToast('拼团活动数据异常');
+        return;
     }
+
+    showGroupCheckout(currentGroupDeal, groupOrderId);
 }
 
 async function loadMyGroupOrders() {

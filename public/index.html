@@ -445,6 +445,43 @@
         </div>
     </div>
 
+    <div id="group-checkout-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('group-checkout')">&times;</span>
+            <h3>确认拼团订单</h3>
+            <div class="checkout-details">
+                <div class="checkout-item">
+                    <img id="group-checkout-image" src="" alt="">
+                    <div class="checkout-info">
+                        <h4 id="group-checkout-name"></h4>
+                        <p>拼团价: ¥<span id="group-checkout-price"></span></p>
+                        <p id="group-checkout-type"></p>
+                    </div>
+                </div>
+                <div class="checkout-summary">
+                    <div class="summary-row">
+                        <span>商品总价</span>
+                        <span>¥<span id="group-checkout-total">0.00</span></span>
+                    </div>
+                    <div class="summary-row">
+                        <span>当前余额</span>
+                        <span>¥<span id="group-checkout-balance">0.00</span></span>
+                    </div>
+                    <div class="summary-row total-row" id="group-balance-row" style="display: none;">
+                        <span>差额</span>
+                        <span style="color: #e74c3c;">需充值 ¥<span id="group-checkout-diff">0.00</span></span>
+                    </div>
+                </div>
+            </div>
+            <div id="group-checkout-error" class="error-msg" style="display: none;"></div>
+            <div class="checkout-actions">
+                <button class="btn btn-secondary" onclick="hideModal('group-checkout')">取消</button>
+                <button class="btn btn-primary" id="group-pay-btn" onclick="confirmGroupPay()">确认付款</button>
+                <button class="btn btn-secondary" id="group-recharge-btn" style="display: none;" onclick="hideModal('group-checkout'); showModal('recharge')">去充值</button>
+            </div>
+        </div>
+    </div>
+
     <div id="toast" class="toast" style="display: none;"></div>
 
     <script src="/js/app.js"></script>
