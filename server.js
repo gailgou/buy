@@ -717,6 +717,56 @@ app.get('/', (req, res) => {
 
 const MERCHANT_ID = 1;
 
+async function enrichMessageWithRelatedInfo(message) {
+    if (!message) return null;
+
+    const enrichedMessage = { ...message };
+
+    if (message.message_type === 'product' && message.related_id) {
+        const product = await getQuery(`
+            SELECT id, name, image, price, stock, description
+            FROM products WHERE id = ?
+        `, [message.related_id]);
+        
+        if (product) {
+            enrichedMessage.product_id = product.id;
+            enrichedMessage.product_name = product.name;
+            enrichedMessage.product_image = product.image;
+            enrichedMessage.product_price = product.price;
+            enrichedMessage.product_description = product.description;
+        }
+    } else if (message.message_type === 'order' && message.related_id) {
+        const order = await getQuery(`
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.id = ?
+        `, [message.related_id]);
+        
+        if (order) {
+            enrichedMessage.product_id = order.product_id;
+            enrichedMessage.product_name = order.product_name;
+            enrichedMessage.product_image = order.product_image;
+            enrichedMessage.quantity = order.quantity;
+            enrichedMessage.total_price = order.total_price;
+            enrichedMessage.order_status = order.status;
+        }
+    }
+
+    return enrichedMessage;
+}
+
+async function enrichMessagesWithRelatedInfo(messages) {
+    const enrichedMessages = [];
+    for (const message of messages) {
+        const enriched = await enrichMessageWithRelatedInfo(message);
+        if (enriched) {
+            enrichedMessages.push(enriched);
+        }
+    }
+    return enrichedMessages;
+}
+
 app.get('/api/conversations', isAuthenticated, async (req, res) => {
     try {
         const userId = req.session.userId;
@@ -790,7 +840,8 @@ app.get('/api/conversations/:id/messages', isAuthenticated, async (req, res) => 
             `, [conversationId]);
         }
 
-        res.json(messages);
+        const enrichedMessages = await enrichMessagesWithRelatedInfo(messages);
+        res.json(enrichedMessages);
     } catch (error) {
         console.error('Get messages error:', error);
         res.status(500).json({ error: '获取消息列表失败' });
@@ -836,12 +887,14 @@ app.post('/api/conversations', isAuthenticated, async (req, res) => {
                 related_type || null
             ]);
 
-            const message = await getQuery(`
+            let message = await getQuery(`
                 SELECT m.*, u.username as sender_name
                 FROM messages m
                 JOIN users u ON m.sender_id = u.id
                 WHERE m.id = ?
             `, [result.lastID]);
+
+            message = await enrichMessageWithRelatedInfo(message);
 
             await runQuery(`
                 UPDATE conversations 
@@ -905,12 +958,14 @@ app.post('/api/messages', isAuthenticated, async (req, res) => {
             related_type || null
         ]);
 
-        const message = await getQuery(`
+        let message = await getQuery(`
             SELECT m.*, u.username as sender_name
             FROM messages m
             JOIN users u ON m.sender_id = u.id
             WHERE m.id = ?
         `, [result.lastID]);
+
+        message = await enrichMessageWithRelatedInfo(message);
 
         await runQuery(`
             UPDATE conversations 

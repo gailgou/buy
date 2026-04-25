@@ -1126,6 +1126,7 @@ body {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-height: 0;
 }
 
 .chat-empty {
@@ -1146,6 +1147,7 @@ body {
     flex: 1;
     display: flex;
     flex-direction: column;
+    min-height: 0;
 }
 
 .chat-header {
@@ -1175,12 +1177,14 @@ body {
     flex-direction: column;
     gap: 15px;
     background: #fafbfc;
+    min-height: 0;
 }
 
 .message-item {
     display: flex;
     gap: 10px;
-    max-width: 80%;
+    max-width: 90%;
+    min-width: 200px;
 }
 
 .message-item.sent {
@@ -1237,17 +1241,20 @@ body {
 .message-product-card {
     background: white;
     border-radius: 12px;
-    padding: 12px;
+    padding: 16px;
     display: flex;
-    gap: 12px;
+    gap: 16px;
     cursor: pointer;
-    transition: transform 0.2s;
-    max-width: 280px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    transition: transform 0.2s, box-shadow 0.2s;
+    max-width: 380px;
+    width: 340px;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+    border: 1px solid #e9ecef;
 }
 
 .message-product-card:hover {
     transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
 
 .message-item.sent .message-product-card {
@@ -1255,46 +1262,61 @@ body {
 }
 
 .message-product-image {
-    width: 60px;
-    height: 60px;
-    border-radius: 8px;
+    width: 90px;
+    height: 90px;
+    border-radius: 10px;
     object-fit: cover;
     background: #f0f0f0;
     flex-shrink: 0;
+    border: 1px solid #eee;
 }
 
 .message-product-info {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
 }
 
 .message-product-name {
     font-weight: 600;
     color: #1a1a2e;
-    margin-bottom: 4px;
-    white-space: nowrap;
+    margin-bottom: 8px;
+    font-size: 15px;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .message-product-price {
-    font-size: 16px;
+    font-size: 20px;
     font-weight: 700;
     color: #e74c3c;
+}
+
+.message-product-price::before {
+    content: '¥';
+    font-size: 14px;
 }
 
 .message-order-card {
     background: white;
     border-radius: 12px;
-    padding: 12px;
-    max-width: 280px;
+    padding: 16px;
+    max-width: 380px;
+    width: 340px;
     cursor: pointer;
-    transition: transform 0.2s;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    transition: transform 0.2s, box-shadow 0.2s;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
+    border: 1px solid #e9ecef;
 }
 
 .message-order-card:hover {
     transform: translateY(-2px);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
 
 .message-item.sent .message-order-card {
@@ -1305,20 +1327,22 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 8px;
-    padding-bottom: 8px;
+    margin-bottom: 12px;
+    padding-bottom: 12px;
     border-bottom: 1px solid #eee;
 }
 
 .message-order-id {
     font-weight: 600;
-    color: #1a1a2e;
+    color: #667eea;
+    font-size: 14px;
 }
 
 .message-order-status {
     font-size: 12px;
-    padding: 2px 8px;
-    border-radius: 4px;
+    padding: 4px 12px;
+    border-radius: 12px;
+    font-weight: 500;
 }
 
 .message-order-status.paid {
@@ -1333,48 +1357,65 @@ body {
 
 .message-order-product {
     display: flex;
-    gap: 10px;
-    margin-bottom: 8px;
+    gap: 14px;
+    margin-bottom: 12px;
 }
 
 .message-order-product-img {
-    width: 50px;
-    height: 50px;
-    border-radius: 6px;
+    width: 70px;
+    height: 70px;
+    border-radius: 10px;
     object-fit: cover;
     background: #f0f0f0;
+    border: 1px solid #eee;
 }
 
 .message-order-product-info {
     flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
 }
 
 .message-order-product-name {
-    font-size: 14px;
-    font-weight: 500;
+    font-size: 15px;
+    font-weight: 600;
     color: #1a1a2e;
-    margin-bottom: 4px;
-    white-space: nowrap;
+    margin-bottom: 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.4;
 }
 
 .message-order-quantity {
-    font-size: 12px;
+    font-size: 13px;
     color: #7f8c8d;
 }
 
 .message-order-total {
     text-align: right;
-    font-size: 14px;
-    font-weight: 600;
-    color: #1a1a2e;
+    font-size: 16px;
+    font-weight: 700;
+    color: #e74c3c;
+    padding-top: 8px;
+    border-top: 1px solid #f0f0f0;
+}
+
+.message-order-total::before {
+    content: '合计: ¥';
+    font-size: 13px;
+    font-weight: 500;
+    color: #7f8c8d;
 }
 
 .chat-input-area {
     padding: 15px 20px;
     border-top: 1px solid #e9ecef;
     background: white;
+    flex-shrink: 0;
+    min-height: 60px;
 }
 
 .send-options-menu {
