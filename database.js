@@ -85,6 +85,33 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS footprints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      session_id TEXT,
+      product_id INTEGER NOT NULL,
+      view_count INTEGER NOT NULL DEFAULT 1,
+      last_viewed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(user_id, product_id),
+      UNIQUE(session_id, product_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      setting_key TEXT UNIQUE NOT NULL,
+      setting_value TEXT NOT NULL,
+      description TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
@@ -147,6 +174,14 @@ async function initDatabase() {
         VALUES (?, ?, ?, ?, ?)
       `, [p.name, p.image, p.stock, p.price, p.description]);
     }
+  }
+
+  const footprintTTL = await getQuery('SELECT * FROM system_settings WHERE setting_key = ?', ['footprint_ttl_seconds']);
+  if (!footprintTTL) {
+    await runQuery(`
+      INSERT INTO system_settings (setting_key, setting_value, description)
+      VALUES (?, ?, ?)
+    `, ['footprint_ttl_seconds', '604800', '足迹有效期（秒），默认7天']);
   }
 }
 
