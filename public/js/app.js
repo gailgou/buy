@@ -287,7 +287,6 @@ function renderProducts(products, containerId, isAdmin) {
                 </p>
                 ${isAdmin ? `
                     <div class="admin-card-actions">
-                        <button class="btn btn-info" onclick="event.stopPropagation(); openSpecManage(${product.id}, '${product.name.replace(/'/g, "\\'")}')">规格</button>
                         <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
                         <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
                     </div>
@@ -813,6 +812,7 @@ function editProduct(productId) {
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
             document.getElementById('add-product-title').textContent = '编辑商品';
+            document.getElementById('manage-spec-btn').style.display = 'block';
             showModal('add-product');
         })
         .catch(() => showToast('加载商品信息失败'));
@@ -826,7 +826,17 @@ function clearProductForm() {
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
     document.getElementById('add-product-title').textContent = '上架新商品';
+    document.getElementById('manage-spec-btn').style.display = 'none';
     clearPreview();
+}
+
+function openSpecManageFromEdit() {
+    const productId = document.getElementById('edit-product-id').value;
+    const productName = document.getElementById('product-name').value;
+    if (productId) {
+        hideModal('add-product');
+        openSpecManage(parseInt(productId), productName);
+    }
 }
 
 async function handleAddProduct(e) {
@@ -1912,11 +1922,4 @@ async function saveAllSkus() {
         console.error('Save SKUs error:', error);
         showToast('保存失败，请重试');
     }
-}
-
-function clearErrors() {
-    document.querySelectorAll('.error-msg').forEach(el => {
-        el.style.display = 'none';
-        el.textContent = '';
-    });
 }
