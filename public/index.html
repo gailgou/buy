@@ -163,9 +163,14 @@
                 <img id="detail-image" src="" alt="">
                 <div class="product-info">
                     <h3 id="detail-name"></h3>
-                    <p class="detail-price">¥<span id="detail-price"></span></p>
+                    <div class="price-section">
+                        <p class="detail-price">¥<span id="detail-price"></span></p>
+                        <p class="detail-original-price" id="detail-original-price" style="display: none;">¥<span></span></p>
+                    </div>
                     <p class="detail-stock">库存: <span id="detail-stock"></span> 件</p>
                     <p class="detail-description" id="detail-description"></p>
+                    <div id="spec-selection" style="display: none;"></div>
+                    <p id="spec-error" class="error-msg" style="display: none; margin-top: 10px;"></p>
                     <div class="purchase-section" id="purchase-section" style="display: none;">
                         <div class="quantity-selector">
                             <label>购买数量:</label>
@@ -304,6 +309,86 @@
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
             </form>
+        </div>
+    </div>
+
+    <div id="spec-manage-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('spec-manage')">&times;</span>
+            <h3 id="spec-manage-title">规格管理</h3>
+            <input type="hidden" id="spec-product-id">
+            
+            <div class="spec-tabs">
+                <button class="spec-tab-btn active" onclick="switchSpecTab('categories')">规格类目</button>
+                <button class="spec-tab-btn" onclick="switchSpecTab('skus')">SKU 组合</button>
+            </div>
+            
+            <div id="spec-categories-tab" class="spec-tab-content">
+                <div class="spec-actions">
+                    <button class="btn btn-primary btn-small" onclick="showAddCategoryModal()">+ 添加规格类目</button>
+                </div>
+                <div id="spec-categories-list" class="spec-list"></div>
+                <div id="spec-categories-empty" class="empty-state" style="display: none; padding: 40px;">
+                    <div class="icon">📋</div>
+                    <p>暂无规格类目，请先添加</p>
+                </div>
+            </div>
+            
+            <div id="spec-skus-tab" class="spec-tab-content" style="display: none;">
+                <div class="spec-actions">
+                    <button class="btn btn-primary btn-small" onclick="generateSkus()">自动生成 SKU</button>
+                    <button class="btn btn-secondary btn-small" onclick="clearAllSkus()">清空 SKU</button>
+                </div>
+                <div id="spec-skus-list" class="spec-skus-list"></div>
+                <div id="spec-skus-empty" class="empty-state" style="display: none; padding: 40px;">
+                    <div class="icon">📦</div>
+                    <p>暂无 SKU 组合</p>
+                    <p style="font-size: 13px; color: #666; margin-top: 10px;">请先添加规格类目和选项，然后点击"自动生成 SKU"</p>
+                </div>
+                <div id="save-skus-section" style="display: none; margin-top: 20px;">
+                    <button class="btn btn-primary btn-large" onclick="saveAllSkus()">保存所有 SKU</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="add-category-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('add-category')">&times;</span>
+            <h3 id="category-modal-title">添加规格类目</h3>
+            <input type="hidden" id="edit-category-id">
+            <div class="form-group">
+                <label>类目名称 *</label>
+                <input type="text" id="category-name" required placeholder="例如：颜色、尺寸、款式">
+            </div>
+            <div id="category-error" class="error-msg" style="display: none;"></div>
+            <button type="button" class="btn btn-primary btn-block" onclick="saveCategory()">保存</button>
+        </div>
+    </div>
+
+    <div id="add-option-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <span class="close-modal" onclick="hideModal('add-option')">&times;</span>
+            <h3 id="option-modal-title">添加规格选项</h3>
+            <input type="hidden" id="edit-option-id">
+            <input type="hidden" id="option-category-id">
+            <div class="form-group">
+                <label>选项名称 *</label>
+                <input type="text" id="option-name" required placeholder="例如：红色、蓝色、M码">
+            </div>
+            <div class="form-group">
+                <label>选项图片 (可选)</label>
+                <div class="image-upload-options">
+                    <label class="upload-label">
+                        <input type="file" id="option-image-file" accept="image/*">
+                        <span class="upload-btn">📁 上传</span>
+                    </label>
+                    <span style="color: #999; font-size: 13px;">或</span>
+                    <input type="url" id="option-image-url" placeholder="图片URL">
+                </div>
+            </div>
+            <div id="option-error" class="error-msg" style="display: none;"></div>
+            <button type="button" class="btn btn-primary btn-block" onclick="saveOption()">保存</button>
         </div>
     </div>
 
