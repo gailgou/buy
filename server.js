@@ -236,13 +236,13 @@ app.get('/api/products/:id', async (req, res) => {
             if (existingFootprint) {
                 await runQuery(`
                     UPDATE footprints 
-                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
+                    SET view_count = view_count + 1, last_viewed_at = CURRENT_TIMESTAMP
                     WHERE user_id = ? AND product_id = ?
                 `, [req.session.userId, productId]);
             } else {
                 await runQuery(`
-                    INSERT INTO footprints (user_id, product_id, view_count, last_viewed_at, created_at)
-                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                    INSERT INTO footprints (user_id, product_id, view_count)
+                    VALUES (?, ?, 1)
                 `, [req.session.userId, productId]);
             }
         } else {
@@ -258,13 +258,13 @@ app.get('/api/products/:id', async (req, res) => {
             if (existingFootprint) {
                 await runQuery(`
                     UPDATE footprints 
-                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
+                    SET view_count = view_count + 1, last_viewed_at = CURRENT_TIMESTAMP
                     WHERE session_id = ? AND product_id = ?
                 `, [req.session.sessionId, productId]);
             } else {
                 await runQuery(`
-                    INSERT INTO footprints (session_id, product_id, view_count, last_viewed_at, created_at)
-                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                    INSERT INTO footprints (session_id, product_id, view_count)
+                    VALUES (?, ?, 1)
                 `, [req.session.sessionId, productId]);
             }
         }

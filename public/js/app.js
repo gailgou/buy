@@ -1235,7 +1235,7 @@ function formatDateTime(dateStr) {
         const minute = parseInt(parts[4], 10);
         const second = parts.length >= 6 ? parseInt(parts[5], 10) : 0;
         
-        const date = new Date(year, month, day, hour, minute, second);
+        const date = new Date(Date.UTC(year, month, day, hour, minute, second));
         
         if (!isNaN(date.getTime())) {
             return date.toLocaleString('zh-CN', {
