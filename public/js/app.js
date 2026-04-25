@@ -287,12 +287,15 @@ function renderProducts(products, containerId, isAdmin) {
                 </p>
                 ${isAdmin ? `
                     <div class="admin-card-actions">
-                        <button class="btn btn-info" onclick="event.stopPropagation(); openSpecManage(${product.id}, '${product.name}')">规格</button>
+                        <button class="btn btn-info" onclick="event.stopPropagation(); openSpecManage(${product.id}, '${product.name.replace(/'/g, "\\'")}')">规格</button>
                         <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
                         <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
                     </div>
                 ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    <div class="product-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    </div>
                 `}
             </div>
         </div>
@@ -863,7 +866,19 @@ async function handleAddProduct(e) {
             clearProductForm();
             loadAdminProducts();
             loadProducts();
-            showToast(editId ? '商品更新成功！' : '商品上架成功！');
+            
+            if (!editId) {
+                const productName = document.getElementById('product-name').value;
+                setTimeout(() => {
+                    if (confirm('商品上架成功！是否立即设置商品规格？')) {
+                        openSpecManage(data.product_id, productName);
+                    } else {
+                        showToast('商品上架成功！');
+                    }
+                }, 300);
+            } else {
+                showToast('商品更新成功！');
+            }
         } else {
             showError('product-error', data.error);
         }
@@ -1381,45 +1396,6 @@ async function payCartCheckout() {
     } catch (error) {
         showToast('付款失败，请重试');
     }
-}
-
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
 }
 
 async function quickAddToCart(productId) {
