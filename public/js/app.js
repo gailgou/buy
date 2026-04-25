@@ -1225,7 +1225,31 @@ function renderFootprints() {
 
 function formatDateTime(dateStr) {
     if (!dateStr) return '-';
+    
+    const parts = dateStr.split(/[-\s:]/);
+    if (parts.length >= 5) {
+        const year = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10) - 1;
+        const day = parseInt(parts[2], 10);
+        const hour = parseInt(parts[3], 10);
+        const minute = parseInt(parts[4], 10);
+        const second = parts.length >= 6 ? parseInt(parts[5], 10) : 0;
+        
+        const date = new Date(year, month, day, hour, minute, second);
+        
+        if (!isNaN(date.getTime())) {
+            return date.toLocaleString('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+    }
+    
     const date = new Date(dateStr);
+    if (isNaN(date.getTime())) return '-';
+    
     return date.toLocaleString('zh-CN', {
         month: '2-digit',
         day: '2-digit',

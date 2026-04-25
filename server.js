@@ -236,13 +236,13 @@ app.get('/api/products/:id', async (req, res) => {
             if (existingFootprint) {
                 await runQuery(`
                     UPDATE footprints 
-                    SET view_count = view_count + 1, last_viewed_at = CURRENT_TIMESTAMP
+                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
                     WHERE user_id = ? AND product_id = ?
                 `, [req.session.userId, productId]);
             } else {
                 await runQuery(`
-                    INSERT INTO footprints (user_id, product_id, view_count)
-                    VALUES (?, ?, 1)
+                    INSERT INTO footprints (user_id, product_id, view_count, last_viewed_at, created_at)
+                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
                 `, [req.session.userId, productId]);
             }
         } else {
@@ -258,13 +258,13 @@ app.get('/api/products/:id', async (req, res) => {
             if (existingFootprint) {
                 await runQuery(`
                     UPDATE footprints 
-                    SET view_count = view_count + 1, last_viewed_at = CURRENT_TIMESTAMP
+                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
                     WHERE session_id = ? AND product_id = ?
                 `, [req.session.sessionId, productId]);
             } else {
                 await runQuery(`
-                    INSERT INTO footprints (session_id, product_id, view_count)
-                    VALUES (?, ?, 1)
+                    INSERT INTO footprints (session_id, product_id, view_count, last_viewed_at, created_at)
+                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
                 `, [req.session.sessionId, productId]);
             }
         }
@@ -836,27 +836,18 @@ app.get('/api/footprints', async (req, res) => {
     }
 });
 
-app.delete('/api/footprints/:id', async (req, res) => {
+app.delete('/api/footprints/clear', async (req, res) => {
     try {
-        const footprintId = req.params.id;
-        let result;
-
         if (req.session && req.session.userId) {
-            result = await runQuery('DELETE FROM footprints WHERE id = ? AND user_id = ?', [footprintId, req.session.userId]);
+            await runQuery('DELETE FROM footprints WHERE user_id = ?', [req.session.userId]);
         } else if (req.session && req.session.sessionId) {
-            result = await runQuery('DELETE FROM footprints WHERE id = ? AND session_id = ?', [footprintId, req.session.sessionId]);
-        } else {
-            return res.status(400).json({ error: '无效的会话' });
-        }
-
-        if (result.changes === 0) {
-            return res.status(404).json({ error: '足迹不存在' });
+            await runQuery('DELETE FROM footprints WHERE session_id = ?', [req.session.sessionId]);
         }
 
         res.json({ success: true });
     } catch (error) {
-        console.error('Delete footprint error:', error);
-        res.status(500).json({ error: '删除足迹失败' });
+        console.error('Clear footprints error:', error);
+        res.status(500).json({ error: '清空足迹失败' });
     }
 });
 
@@ -892,18 +883,27 @@ app.post('/api/footprints/delete-batch', async (req, res) => {
     }
 });
 
-app.delete('/api/footprints/clear', async (req, res) => {
+app.delete('/api/footprints/:id', async (req, res) => {
     try {
+        const footprintId = req.params.id;
+        let result;
+
         if (req.session && req.session.userId) {
-            await runQuery('DELETE FROM footprints WHERE user_id = ?', [req.session.userId]);
+            result = await runQuery('DELETE FROM footprints WHERE id = ? AND user_id = ?', [footprintId, req.session.userId]);
         } else if (req.session && req.session.sessionId) {
-            await runQuery('DELETE FROM footprints WHERE session_id = ?', [req.session.sessionId]);
+            result = await runQuery('DELETE FROM footprints WHERE id = ? AND session_id = ?', [footprintId, req.session.sessionId]);
+        } else {
+            return res.status(400).json({ error: '无效的会话' });
+        }
+
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '足迹不存在' });
         }
 
         res.json({ success: true });
     } catch (error) {
-        console.error('Clear footprints error:', error);
-        res.status(500).json({ error: '清空足迹失败' });
+        console.error('Delete footprint error:', error);
+        res.status(500).json({ error: '删除足迹失败' });
     }
 });
 
