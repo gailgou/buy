@@ -161,24 +161,117 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
     }
 });
 
+async function getFootprintTTL() {
+    const setting = await getQuery('SELECT setting_value FROM system_settings WHERE setting_key = ?', ['footprint_ttl_seconds']);
+    return setting ? parseInt(setting.setting_value) : 604800;
+}
+
+async function cleanupExpiredFootprints() {
+    const ttl = await getFootprintTTL();
+    await runQuery(`
+        DELETE FROM footprints 
+        WHERE strftime('%s', 'now') - strftime('%s', last_viewed_at) > ?
+    `, [ttl]);
+}
+
 app.get('/api/products', async (req, res) => {
     try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+        await cleanupExpiredFootprints();
+        
+        let userId = null;
+        let sessionId = null;
+        
+        if (req.session && req.session.userId) {
+            userId = req.session.userId;
+        } else if (req.session && req.session.sessionId) {
+            sessionId = req.session.sessionId;
+        }
+
+        let products;
+        if (userId) {
+            products = await allQuery(`
+                SELECT p.*, 
+                       COALESCE(f.view_count, 0) as view_count,
+                       f.last_viewed_at
+                FROM products p
+                LEFT JOIN footprints f ON p.id = f.product_id AND f.user_id = ?
+                ORDER BY view_count DESC, p.created_at DESC
+            `, [userId]);
+        } else if (sessionId) {
+            products = await allQuery(`
+                SELECT p.*, 
+                       COALESCE(f.view_count, 0) as view_count,
+                       f.last_viewed_at
+                FROM products p
+                LEFT JOIN footprints f ON p.id = f.product_id AND f.session_id = ?
+                ORDER BY view_count DESC, p.created_at DESC
+            `, [sessionId]);
+        } else {
+            products = await allQuery('SELECT *, 0 as view_count, NULL as last_viewed_at FROM products ORDER BY created_at DESC');
+        }
         res.json(products);
     } catch (error) {
+        console.error('Get products error:', error);
         res.status(500).json({ error: '获取商品列表失败' });
     }
 });
 
 app.get('/api/products/:id', async (req, res) => {
     try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
-        if (product) {
-            res.json(product);
-        } else {
-            res.status(404).json({ error: '商品不存在' });
+        await cleanupExpiredFootprints();
+        
+        const productId = req.params.id;
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
         }
+
+        if (req.session && req.session.userId) {
+            const existingFootprint = await getQuery(
+                'SELECT * FROM footprints WHERE user_id = ? AND product_id = ?', 
+                [req.session.userId, productId]
+            );
+            
+            if (existingFootprint) {
+                await runQuery(`
+                    UPDATE footprints 
+                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
+                    WHERE user_id = ? AND product_id = ?
+                `, [req.session.userId, productId]);
+            } else {
+                await runQuery(`
+                    INSERT INTO footprints (user_id, product_id, view_count, last_viewed_at, created_at)
+                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                `, [req.session.userId, productId]);
+            }
+        } else {
+            if (!req.session.sessionId) {
+                req.session.sessionId = 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+            }
+            
+            const existingFootprint = await getQuery(
+                'SELECT * FROM footprints WHERE session_id = ? AND product_id = ?', 
+                [req.session.sessionId, productId]
+            );
+            
+            if (existingFootprint) {
+                await runQuery(`
+                    UPDATE footprints 
+                    SET view_count = view_count + 1, last_viewed_at = datetime('now', 'localtime')
+                    WHERE session_id = ? AND product_id = ?
+                `, [req.session.sessionId, productId]);
+            } else {
+                await runQuery(`
+                    INSERT INTO footprints (session_id, product_id, view_count, last_viewed_at, created_at)
+                    VALUES (?, ?, 1, datetime('now', 'localtime'), datetime('now', 'localtime'))
+                `, [req.session.sessionId, productId]);
+            }
+        }
+
+        res.json(product);
     } catch (error) {
+        console.error('Get product detail error:', error);
         res.status(500).json({ error: '获取商品详情失败' });
     }
 });
@@ -706,6 +799,151 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+app.get('/api/footprints', async (req, res) => {
+    try {
+        await cleanupExpiredFootprints();
+        
+        let footprints = [];
+        
+        if (req.session && req.session.userId) {
+            footprints = await allQuery(`
+                SELECT f.*, p.name as product_name, p.image as product_image, p.price as product_price, p.stock as product_stock
+                FROM footprints f
+                JOIN products p ON f.product_id = p.id
+                WHERE f.user_id = ?
+                ORDER BY f.last_viewed_at DESC
+            `, [req.session.userId]);
+        } else if (req.session && req.session.sessionId) {
+            footprints = await allQuery(`
+                SELECT f.*, p.name as product_name, p.image as product_image, p.price as product_price, p.stock as product_stock
+                FROM footprints f
+                JOIN products p ON f.product_id = p.id
+                WHERE f.session_id = ?
+                ORDER BY f.last_viewed_at DESC
+            `, [req.session.sessionId]);
+        }
+
+        res.json({
+            footprints,
+            total: footprints.length
+        });
+    } catch (error) {
+        console.error('Get footprints error:', error);
+        res.status(500).json({ error: '获取足迹列表失败' });
+    }
+});
+
+app.delete('/api/footprints/clear', async (req, res) => {
+    try {
+        if (req.session && req.session.userId) {
+            await runQuery('DELETE FROM footprints WHERE user_id = ?', [req.session.userId]);
+        } else if (req.session && req.session.sessionId) {
+            await runQuery('DELETE FROM footprints WHERE session_id = ?', [req.session.sessionId]);
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Clear footprints error:', error);
+        res.status(500).json({ error: '清空足迹失败' });
+    }
+});
+
+app.post('/api/footprints/delete-batch', async (req, res) => {
+    try {
+        const { ids } = req.body;
+        
+        if (!ids || !Array.isArray(ids) || ids.length === 0) {
+            return res.status(400).json({ error: '请选择要删除的足迹' });
+        }
+
+        const placeholders = ids.map(() => '?').join(',');
+        let result;
+
+        if (req.session && req.session.userId) {
+            result = await runQuery(
+                `DELETE FROM footprints WHERE id IN (${placeholders}) AND user_id = ?`, 
+                [...ids, req.session.userId]
+            );
+        } else if (req.session && req.session.sessionId) {
+            result = await runQuery(
+                `DELETE FROM footprints WHERE id IN (${placeholders}) AND session_id = ?`, 
+                [...ids, req.session.sessionId]
+            );
+        } else {
+            return res.status(400).json({ error: '无效的会话' });
+        }
+
+        res.json({ success: true, deleted: result.changes });
+    } catch (error) {
+        console.error('Batch delete footprints error:', error);
+        res.status(500).json({ error: '批量删除足迹失败' });
+    }
+});
+
+app.delete('/api/footprints/:id', async (req, res) => {
+    try {
+        const footprintId = req.params.id;
+        let result;
+
+        if (req.session && req.session.userId) {
+            result = await runQuery('DELETE FROM footprints WHERE id = ? AND user_id = ?', [footprintId, req.session.userId]);
+        } else if (req.session && req.session.sessionId) {
+            result = await runQuery('DELETE FROM footprints WHERE id = ? AND session_id = ?', [footprintId, req.session.sessionId]);
+        } else {
+            return res.status(400).json({ error: '无效的会话' });
+        }
+
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '足迹不存在' });
+        }
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete footprint error:', error);
+        res.status(500).json({ error: '删除足迹失败' });
+    }
+});
+
+app.get('/api/admin/settings/footprint-ttl', isAdmin, async (req, res) => {
+    try {
+        const setting = await getQuery('SELECT * FROM system_settings WHERE setting_key = ?', ['footprint_ttl_seconds']);
+        res.json({
+            setting_key: setting.setting_key,
+            setting_value: parseInt(setting.setting_value),
+            description: setting.description
+        });
+    } catch (error) {
+        console.error('Get footprint TTL error:', error);
+        res.status(500).json({ error: '获取足迹有效期设置失败' });
+    }
+});
+
+app.put('/api/admin/settings/footprint-ttl', isAdmin, async (req, res) => {
+    try {
+        const { ttl_seconds } = req.body;
+        
+        if (ttl_seconds === undefined || ttl_seconds < 1) {
+            return res.status(400).json({ error: '有效期必须大于等于1秒' });
+        }
+
+        await runQuery(`
+            UPDATE system_settings 
+            SET setting_value = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE setting_key = ?
+        `, [ttl_seconds.toString(), 'footprint_ttl_seconds']);
+
+        await cleanupExpiredFootprints();
+
+        res.json({ 
+            success: true, 
+            ttl_seconds: ttl_seconds 
+        });
+    } catch (error) {
+        console.error('Update footprint TTL error:', error);
+        res.status(500).json({ error: '更新足迹有效期设置失败' });
     }
 });
 

@@ -15,6 +15,7 @@
             </div>
             <div class="nav-links">
                 <button class="nav-btn" onclick="showPage('shop')">商品列表</button>
+                <button class="nav-btn" onclick="showPage('footprints')">我的足迹</button>
                 <button class="nav-btn cart-btn" onclick="showPage('cart')">
                     购物车 <span id="cart-count" class="cart-badge">0</span>
                 </button>
@@ -84,12 +85,64 @@
             </div>
         </div>
 
-        <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+        <div id="footprints-page" class="page" style="display: none;">
+            <h2 class="page-title">我的足迹</h2>
+            <div class="footprints-header">
+                <div class="footprints-stats">
+                    <span>共 <strong id="footprints-total">0</strong> 个浏览记录</span>
+                </div>
+                <div class="footprints-actions">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="select-all-footprints" onchange="toggleSelectAllFootprints()">
+                        全选
+                    </label>
+                    <button class="btn btn-danger btn-small" onclick="deleteSelectedFootprints()">删除选中</button>
+                    <button class="btn btn-secondary btn-small" onclick="clearAllFootprints()">清空足迹</button>
+                </div>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            <div id="footprints-empty" class="empty-state" style="display: none;">
+                <div class="icon">👣</div>
+                <p>暂无浏览足迹</p>
+                <button class="btn btn-primary" onclick="showPage('shop')">去逛逛</button>
+            </div>
+            <div id="footprints-container" class="footprints-container"></div>
+        </div>
+
+        <div id="admin-page" class="page" style="display: none;">
+            <h2 class="page-title">后台管理</h2>
+            <div class="admin-tabs">
+                <button class="tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('settings')">系统设置</button>
+            </div>
+            <div id="admin-products-section" class="admin-section">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            <div id="admin-settings-section" class="admin-section" style="display: none;">
+                <div class="settings-card">
+                    <h3>足迹有效期设置</h3>
+                    <p class="settings-desc">设置用户浏览足迹的有效期，超过有效期的足迹将自动删除。</p>
+                    <div class="setting-group">
+                        <label>有效期（秒）</label>
+                        <div class="ttl-input-group">
+                            <input type="number" id="footprint-ttl-seconds" min="1" step="1" value="604800">
+                            <span class="ttl-unit">秒</span>
+                        </div>
+                        <div class="ttl-quick">
+                            <button type="button" class="ttl-btn" onclick="setFootprintTTL(60)">1分钟</button>
+                            <button type="button" class="ttl-btn" onclick="setFootprintTTL(3600)">1小时</button>
+                            <button type="button" class="ttl-btn" onclick="setFootprintTTL(86400)">1天</button>
+                            <button type="button" class="ttl-btn" onclick="setFootprintTTL(604800)">7天</button>
+                            <button type="button" class="ttl-btn" onclick="setFootprintTTL(2592000)">30天</button>
+                        </div>
+                    </div>
+                    <div class="setting-actions">
+                        <button class="btn btn-primary" onclick="saveFootprintTTL()">保存设置</button>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
