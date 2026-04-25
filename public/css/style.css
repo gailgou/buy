@@ -1707,26 +1707,34 @@ body {
     display: flex;
     gap: 12px;
     margin-bottom: 15px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    overflow: visible;
 }
 
 .group-deal-meta .meta-item {
     font-size: 13px;
     color: #666;
-    padding: 6px 14px;
+    padding: 6px 14px 6px 24px;
     background: #f8f9fa;
     border-radius: 16px;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    white-space: nowrap;
+    position: relative;
 }
 
 .group-deal-meta .meta-item::before {
     content: '';
-    width: 4px;
-    height: 4px;
+    width: 6px;
+    height: 6px;
     background: #667eea;
     border-radius: 50%;
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    flex-shrink: 0;
 }
 
 .status-cancelled {
