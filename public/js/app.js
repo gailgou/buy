@@ -6,6 +6,9 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentGroupDeal = null;
+let currentAdminTab = 'products';
+let groupCountdownTimers = {};
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -19,6 +22,17 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('group-deal-form').addEventListener('submit', handleSaveGroupDeal);
+    
+    const dealProductSelect = document.getElementById('deal-product-id');
+    if (dealProductSelect) {
+        dealProductSelect.addEventListener('change', function() {
+            const selectedOption = this.options[this.selectedIndex];
+            if (selectedOption && selectedOption.dataset.price) {
+                document.getElementById('deal-original-price').value = selectedOption.dataset.price;
+            }
+        });
+    }
 }
 
 async function checkAuth() {
@@ -1078,7 +1092,7 @@ async function payCartCheckout() {
             hideModal('cart-checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
-            selectedCartItems.clear();
+            selectedInStockItems.clear();
             await loadCart();
             showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
         } else {
@@ -1157,5 +1171,558 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'group-buy') {
+        loadGroupDeals();
+        if (currentUser) {
+            loadMyGroupOrders();
+        }
+    }
+}
+
+function formatDateTimeForInput(dateStr) {
+    if (!dateStr) return '';
+    const date = new Date(dateStr);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    const hours = String(date.getHours()).padStart(2, '0');
+    const minutes = String(date.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getCountdownText(expireTime) {
+    const now = Date.now();
+    const expire = new Date(expireTime).getTime();
+    const diff = expire - now;
+    
+    if (diff <= 0) {
+        return '已过期';
+    }
+    
+    const hours = Math.floor(diff / (1000 * 60 * 60));
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+    
+    if (hours > 0) {
+        return `${hours}小时${minutes}分${seconds}秒`;
+    } else if (minutes > 0) {
+        return `${minutes}分${seconds}秒`;
+    } else {
+        return `${seconds}秒`;
+    }
+}
+
+function updateAllCountdowns() {
+    const countdownElements = document.querySelectorAll('[data-expire-time]');
+    countdownElements.forEach(el => {
+        const expireTime = el.dataset.expireTime;
+        if (expireTime) {
+            const countdownText = getCountdownText(expireTime);
+            el.textContent = countdownText;
+            
+            if (countdownText === '已过期') {
+                el.classList.add('expired');
+            }
+        }
+    });
+}
+
+setInterval(updateAllCountdowns, 1000);
+
+async function loadGroupDeals() {
+    try {
+        const response = await fetch('/api/group-deals');
+        const deals = await response.json();
+        renderGroupDeals(deals);
+    } catch (error) {
+        console.error('Load group deals error:', error);
+        showToast('加载拼团活动失败');
+    }
+}
+
+function renderGroupDeals(deals) {
+    const container = document.getElementById('group-deals-grid');
+    
+    if (deals.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state" style="grid-column: 1/-1;">
+                <div class="icon">🎉</div>
+                <p>暂无拼团活动</p>
+                <button class="btn btn-primary" onclick="showPage('shop')">去逛逛</button>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = deals.map(deal => {
+        const discount = ((deal.original_price - deal.group_price) / deal.original_price * 100).toFixed(0);
+        const remainingSlots = deal.remaining_slots > 0 ? deal.remaining_slots : 0;
+        
+        return `
+            <div class="group-deal-card" onclick="viewGroupDeal(${deal.id})">
+                <div class="group-card-header">
+                    <span class="group-label">拼团</span>
+                    <span class="discount-badge">直降${discount}%</span>
+                </div>
+                <img src="${deal.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                     alt="${deal.product_name}" class="group-deal-image">
+                <div class="group-deal-content">
+                    <h4 class="group-deal-name">${deal.product_name}</h4>
+                    <div class="group-deal-price-row">
+                        <span class="group-deal-price">¥${deal.group_price.toFixed(2)}</span>
+                        <span class="group-deal-original">¥${deal.original_price.toFixed(2)}</span>
+                    </div>
+                    <div class="group-deal-meta">
+                        <span class="meta-item">${deal.required_people}人成团</span>
+                        <span class="meta-item">${deal.duration_hours}小时有效期</span>
+                    </div>
+                    <div class="group-progress-section">
+                        <div class="group-progress-bar">
+                            <div class="group-progress-fill" style="width: ${deal.progress}%"></div>
+                        </div>
+                        <div class="group-progress-text">
+                            <span>已拼 ${deal.total_joined} 件</span>
+                            <span>剩余 ${remainingSlots} 件</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function viewGroupDeal(dealId) {
+    try {
+        const response = await fetch(`/api/group-deals/${dealId}`);
+        const deal = await response.json();
+        
+        currentGroupDeal = deal;
+        
+        document.getElementById('group-detail-image').src = deal.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 300%22><rect fill=%22%23f0f0f0%22 width=%22300%22 height=%22300%22/><text x=%22150%22 y=%22160%22 text-anchor=%22middle%22 fill=%22%23999%22 font-size=%2220%22>暂无图片</text></svg>';
+        document.getElementById('group-detail-name').textContent = deal.product_name;
+        document.getElementById('group-detail-price').textContent = deal.group_price.toFixed(2);
+        document.getElementById('group-detail-original-price').textContent = deal.original_price.toFixed(2);
+        document.getElementById('group-detail-people').textContent = deal.required_people + '人';
+        document.getElementById('group-detail-duration').textContent = deal.duration_hours + '小时';
+        document.getElementById('group-detail-description').textContent = deal.description || '暂无描述';
+        
+        renderActiveGroups(deal.active_groups, deal.required_people, deal.group_price);
+        
+        const startBtn = document.getElementById('start-group-btn');
+        if (deal.remaining_slots <= 0) {
+            startBtn.disabled = true;
+            startBtn.textContent = '名额已满';
+        } else {
+            startBtn.disabled = false;
+            startBtn.textContent = '发起拼团';
+        }
+        
+        showModal('group-deal-detail');
+    } catch (error) {
+        console.error('View group deal error:', error);
+        showToast('加载拼团详情失败');
+    }
+}
+
+function renderActiveGroups(groups, requiredPeople, groupPrice) {
+    const container = document.getElementById('active-groups-list');
+    
+    if (!groups || groups.length === 0) {
+        container.innerHTML = `
+            <div class="no-groups-hint">
+                <p>暂无进行中的拼团单，快来发起第一个吧！</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = groups.map(group => {
+        const paidCount = group.paid_count || group.current_people;
+        const remaining = group.remaining || 0;
+        const isFull = paidCount >= requiredPeople;
+        
+        return `
+            <div class="active-group-item">
+                <div class="group-avatars">
+                    ${group.participants.slice(0, 5).map((p, i) => `
+                        <div class="group-avatar" title="${p.username}">${p.username.charAt(0).toUpperCase()}</div>
+                    `).join('')}
+                    ${group.participants.length > 5 ? `<div class="group-avatar more">+${group.participants.length - 5}</div>` : ''}
+                </div>
+                <div class="group-info">
+                    <div class="group-initiator">${group.initiator_name} 发起的拼团</div>
+                    <div class="group-status-row">
+                        <span class="group-people-count">${paidCount}/${requiredPeople}人</span>
+                        <span class="group-countdown" data-expire-time="${group.expire_time}">${getCountdownText(group.expire_time)}</span>
+                    </div>
+                </div>
+                <div class="group-action">
+                    ${isFull ? 
+                        `<button class="btn btn-secondary" disabled>已满</button>` :
+                        `<button class="btn btn-primary" onclick="event.stopPropagation(); joinGroupOrder(${group.id}, ${groupPrice})">去拼单</button>`
+                    }
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function closeGroupDealDetail() {
+    hideModal('group-deal-detail');
+    currentGroupDeal = null;
+}
+
+async function startGroupBuy() {
+    if (!currentUser) {
+        hideModal('group-deal-detail');
+        showModal('login');
+        return;
+    }
+    
+    if (!currentGroupDeal) {
+        showToast('拼团活动数据异常');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/group-orders/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deal_id: currentGroupDeal.id })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('group-deal-detail');
+            currentUser.balance = data.new_balance;
+            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            showToast(`拼团成功！等待其他人参与`);
+            loadGroupDeals();
+            loadMyGroupOrders();
+        } else {
+            if (data.error === '余额不足') {
+                hideModal('group-deal-detail');
+                showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
+            } else {
+                showToast(data.error || '发起拼团失败');
+            }
+        }
+    } catch (error) {
+        console.error('Start group buy error:', error);
+        showToast('发起拼团失败，请重试');
+    }
+}
+
+async function joinGroupOrder(groupOrderId, groupPrice) {
+    if (!currentUser) {
+        hideModal('group-deal-detail');
+        showModal('login');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/group-orders/${groupOrderId}/join`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({})
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('group-deal-detail');
+            currentUser.balance = data.new_balance;
+            document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            
+            if (data.group_success) {
+                showToast(`拼团成功！已凑齐${data.current_people}人`);
+            } else {
+                showToast(`参与成功！等待成团`);
+            }
+            
+            loadGroupDeals();
+            loadMyGroupOrders();
+        } else {
+            if (data.error === '余额不足') {
+                hideModal('group-deal-detail');
+                showToast(`余额不足！需要 ¥${data.required.toFixed(2)}，当前 ¥${data.current.toFixed(2)}`);
+            } else {
+                showToast(data.error || '参与拼团失败');
+            }
+        }
+    } catch (error) {
+        console.error('Join group error:', error);
+        showToast('参与拼团失败，请重试');
+    }
+}
+
+async function loadMyGroupOrders() {
+    if (!currentUser) return;
+    
+    try {
+        const response = await fetch('/api/my-group-orders');
+        const orders = await response.json();
+        
+        const section = document.getElementById('my-groups-section');
+        if (orders.length > 0) {
+            section.style.display = 'block';
+            renderMyGroupOrders(orders);
+        } else {
+            section.style.display = 'none';
+        }
+    } catch (error) {
+        console.error('Load my group orders error:', error);
+    }
+}
+
+function renderMyGroupOrders(orders) {
+    const container = document.getElementById('my-group-orders-grid');
+    
+    container.innerHTML = orders.map(order => {
+        const statusText = {
+            'pending': '拼团中',
+            'success': '拼团成功',
+            'failed': '拼团失败',
+            'refunded': '已退款'
+        }[order.status] || order.status;
+        
+        const statusClass = {
+            'pending': 'status-pending',
+            'success': 'status-success',
+            'failed': 'status-failed',
+            'refunded': 'status-refunded'
+        }[order.status] || '';
+        
+        return `
+            <div class="my-group-order-card">
+                <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${order.product_name}" class="my-group-image">
+                <div class="my-group-info">
+                    <h4 class="my-group-name">${order.product_name}</h4>
+                    <p class="my-group-price">拼团价: ¥${order.group_price.toFixed(2)}</p>
+                    <div class="my-group-people">
+                        <span>已参与: ${order.paid_count}/${order.required_people}人</span>
+                        ${order.status === 'pending' ? `<span class="countdown-small" data-expire-time="${order.expire_time}">${getCountdownText(order.expire_time)}</span>` : ''}
+                    </div>
+                </div>
+                <div class="my-group-status ${statusClass}">${statusText}</div>
+            </div>
+        `;
+    }).join('');
+}
+
+function switchAdminTab(tab) {
+    currentAdminTab = tab;
+    
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+    
+    document.querySelectorAll('.admin-section').forEach(section => section.style.display = 'none');
+    document.getElementById(`admin-${tab}-section`).style.display = 'block';
+    
+    if (tab === 'products') {
+        loadAdminProducts();
+    } else if (tab === 'group-deals') {
+        loadAdminGroupDeals();
+    }
+}
+
+async function loadAdminGroupDeals() {
+    try {
+        const response = await fetch('/api/admin/group-deals');
+        const deals = await response.json();
+        renderAdminGroupDeals(deals);
+    } catch (error) {
+        console.error('Load admin group deals error:', error);
+        showToast('加载拼团活动列表失败');
+    }
+}
+
+function renderAdminGroupDeals(deals) {
+    const container = document.getElementById('admin-group-deals-grid');
+    
+    if (deals.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎉</div>
+                <p>暂无拼团活动</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = deals.map(deal => `
+        <div class="admin-group-deal-card">
+            <div class="admin-group-header">
+                <img src="${deal.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 60 60%22><rect fill=%22%23f0f0f0%22 width=%2260%22 height=%2260%22/></svg>'}" 
+                     alt="${deal.product_name}" class="admin-group-image">
+                <div class="admin-group-info">
+                    <h4>${deal.product_name}</h4>
+                    <div class="admin-group-prices">
+                        <span class="admin-group-price">¥${deal.group_price.toFixed(2)}</span>
+                        <span class="admin-group-original">原价 ¥${deal.original_price.toFixed(2)}</span>
+                    </div>
+                </div>
+                <span class="admin-group-status ${deal.is_active ? 'active' : 'inactive'}">
+                    ${deal.is_active ? '已启用' : '已禁用'}
+                </span>
+            </div>
+            <div class="admin-group-meta">
+                <span>${deal.required_people}人成团</span>
+                <span>${deal.duration_hours}小时有效期</span>
+                <span>名额: ${deal.stock}件</span>
+            </div>
+            <div class="admin-group-actions">
+                <button class="btn btn-secondary btn-small" onclick="editGroupDeal(${deal.id})">编辑</button>
+                <button class="btn btn-small ${deal.is_active ? 'btn-danger' : 'btn-primary'}" 
+                        onclick="toggleGroupDeal(${deal.id}, ${deal.is_active ? 0 : 1})">
+                    ${deal.is_active ? '禁用' : '启用'}
+                </button>
+                <button class="btn btn-danger btn-small" onclick="deleteGroupDeal(${deal.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function showGroupDealForm(deal = null) {
+    const products = await fetch('/api/products').then(r => r.json());
+    const select = document.getElementById('deal-product-id');
+    
+    select.innerHTML = '<option value="">请选择商品</option>' + 
+        products.map(p => `<option value="${p.id}" data-price="${p.price}" ${deal && deal.product_id === p.id ? 'selected' : ''}>${p.name} (¥${p.price.toFixed(2)})</option>`).join('');
+    
+    if (deal) {
+        document.getElementById('edit-group-deal-id').value = deal.id;
+        document.getElementById('group-deal-title').textContent = '编辑拼团活动';
+        document.getElementById('deal-group-price').value = deal.group_price;
+        document.getElementById('deal-original-price').value = deal.original_price || '';
+        document.getElementById('deal-required-people').value = deal.required_people;
+        document.getElementById('deal-duration-hours').value = deal.duration_hours;
+        document.getElementById('deal-start-time').value = formatDateTimeForInput(deal.start_time);
+        document.getElementById('deal-end-time').value = formatDateTimeForInput(deal.end_time);
+        document.getElementById('deal-stock').value = deal.stock;
+        document.getElementById('deal-is-active').checked = deal.is_active === 1;
+    } else {
+        document.getElementById('edit-group-deal-id').value = '';
+        document.getElementById('group-deal-title').textContent = '新建拼团活动';
+        document.getElementById('deal-group-price').value = '';
+        document.getElementById('deal-original-price').value = '';
+        document.getElementById('deal-required-people').value = 2;
+        document.getElementById('deal-duration-hours').value = 24;
+        document.getElementById('deal-start-time').value = '';
+        document.getElementById('deal-end-time').value = '';
+        document.getElementById('deal-stock').value = '';
+        document.getElementById('deal-is-active').checked = true;
+    }
+    
+    clearErrors();
+    showModal('add-group-deal');
+}
+
+async function editGroupDeal(dealId) {
+    try {
+        const response = await fetch(`/api/admin/group-deals/${dealId}`);
+        const deal = await response.json();
+        showGroupDealForm(deal);
+    } catch (error) {
+        console.error('Edit group deal error:', error);
+        showToast('加载拼团活动详情失败');
+    }
+}
+
+async function toggleGroupDeal(dealId, isActive) {
+    try {
+        const response = await fetch(`/api/admin/group-deals/${dealId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: isActive })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(isActive ? '已启用' : '已禁用');
+            loadAdminGroupDeals();
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        console.error('Toggle group deal error:', error);
+        showToast('操作失败，请重试');
+    }
+}
+
+async function deleteGroupDeal(dealId) {
+    if (!confirm('确定要删除这个拼团活动吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/admin/group-deals/${dealId}`, {
+            method: 'DELETE'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast('已删除');
+            loadAdminGroupDeals();
+        } else {
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete group deal error:', error);
+        showToast('删除失败，请重试');
+    }
+}
+
+async function handleSaveGroupDeal(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-group-deal-id').value;
+    const productId = document.getElementById('deal-product-id').value;
+    const groupPrice = document.getElementById('deal-group-price').value;
+    const requiredPeople = document.getElementById('deal-required-people').value;
+    const durationHours = document.getElementById('deal-duration-hours').value;
+    const startTime = document.getElementById('deal-start-time').value;
+    const endTime = document.getElementById('deal-end-time').value;
+    const stock = document.getElementById('deal-stock').value;
+    const isActive = document.getElementById('deal-is-active').checked;
+    
+    if (!productId || !groupPrice) {
+        showError('group-deal-error', '商品和拼团价格是必填项');
+        return;
+    }
+    
+    try {
+        const url = editId ? `/api/admin/group-deals/${editId}` : '/api/admin/group-deals';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: productId,
+                group_price: parseFloat(groupPrice),
+                required_people: parseInt(requiredPeople),
+                duration_hours: parseInt(durationHours),
+                start_time: startTime || null,
+                end_time: endTime || null,
+                stock: stock ? parseInt(stock) : null,
+                is_active: isActive
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-group-deal');
+            showToast(editId ? '拼团活动更新成功！' : '拼团活动创建成功！');
+            loadAdminGroupDeals();
+        } else {
+            showError('group-deal-error', data.error);
+        }
+    } catch (error) {
+        console.error('Save group deal error:', error);
+        showError('group-deal-error', '保存失败，请重试');
     }
 }
