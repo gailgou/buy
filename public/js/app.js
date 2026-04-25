@@ -6,6 +6,9 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let footprintsData = { footprints: [], total: 0 };
+let selectedFootprintItems = new Set();
+let currentAdminTab = 'products';
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -1155,7 +1158,232 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        loadFootprintTTLSetting();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'footprints') {
+        loadFootprints();
+    }
+}
+
+async function loadFootprints() {
+    try {
+        const response = await fetch('/api/footprints');
+        if (response.ok) {
+            footprintsData = await response.json();
+            renderFootprints();
+        }
+    } catch (error) {
+        console.error('Load footprints error:', error);
+    }
+}
+
+function renderFootprints() {
+    const container = document.getElementById('footprints-container');
+    const emptyState = document.getElementById('footprints-empty');
+    const totalEl = document.getElementById('footprints-total');
+    
+    totalEl.textContent = footprintsData.total || 0;
+    
+    if (!footprintsData.footprints || footprintsData.footprints.length === 0) {
+        emptyState.style.display = 'block';
+        container.style.display = 'none';
+        return;
+    }
+    
+    emptyState.style.display = 'none';
+    container.style.display = 'flex';
+    
+    container.innerHTML = footprintsData.footprints.map(item => `
+        <div class="footprint-item" onclick="event.stopPropagation(); viewProduct(${item.product_id})">
+            <label class="checkbox-label footprint-checkbox" onclick="event.stopPropagation();">
+                <input type="checkbox" class="footprint-select" data-id="${item.id}" 
+                       onchange="event.stopPropagation(); toggleFootprintSelection(${item.id})" 
+                       ${selectedFootprintItems.has(item.id) ? 'checked' : ''}>
+            </label>
+            <img src="${item.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${item.product_name}" class="footprint-image">
+            <div class="footprint-info">
+                <h4 class="footprint-name">${item.product_name}</h4>
+                <p class="footprint-price">¥${item.product_price.toFixed(2)}</p>
+                <div class="footprint-meta">
+                    <span class="footprint-view-count">浏览 ${item.view_count} 次</span>
+                    <span>最后浏览: ${formatDateTime(item.last_viewed_at)}</span>
+                </div>
+            </div>
+            <div class="footprint-actions">
+                <p class="footprint-stock ${item.product_stock > 0 ? 'in-stock' : 'out-of-stock'}">
+                    ${item.product_stock > 0 ? `库存: ${item.product_stock} 件` : '暂无库存'}
+                </p>
+                <button class="btn btn-danger btn-small" onclick="event.stopPropagation(); deleteFootprint(${item.id})">删除</button>
+            </div>
+        </div>
+    `).join('');
+    
+    updateFootprintSelectionSummary();
+}
+
+function formatDateTime(dateStr) {
+    if (!dateStr) return '-';
+    const date = new Date(dateStr);
+    return date.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+function toggleFootprintSelection(itemId) {
+    if (selectedFootprintItems.has(itemId)) {
+        selectedFootprintItems.delete(itemId);
+    } else {
+        selectedFootprintItems.add(itemId);
+    }
+    updateFootprintSelectionSummary();
+}
+
+function toggleSelectAllFootprints() {
+    const selectAll = document.getElementById('select-all-footprints').checked;
+    const itemIds = footprintsData.footprints ? footprintsData.footprints.map(item => item.id) : [];
+    
+    if (selectAll) {
+        itemIds.forEach(id => selectedFootprintItems.add(id));
+    } else {
+        itemIds.forEach(id => selectedFootprintItems.delete(id));
+    }
+    
+    renderFootprints();
+}
+
+function updateFootprintSelectionSummary() {
+    const footprints = footprintsData.footprints || [];
+    const allSelected = footprints.length > 0 && footprints.every(item => selectedFootprintItems.has(item.id));
+    document.getElementById('select-all-footprints').checked = allSelected;
+}
+
+async function deleteFootprint(itemId) {
+    if (!confirm('确定要删除这个足迹吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/footprints/${itemId}`, { method: 'DELETE' });
+        
+        if (response.ok) {
+            selectedFootprintItems.delete(itemId);
+            await loadFootprints();
+            showToast('已删除足迹');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function deleteSelectedFootprints() {
+    if (selectedFootprintItems.size === 0) {
+        showToast('请先选择要删除的足迹');
+        return;
+    }
+    
+    if (!confirm(`确定要删除选中的 ${selectedFootprintItems.size} 个足迹吗？`)) return;
+    
+    try {
+        const response = await fetch('/api/footprints/delete-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: Array.from(selectedFootprintItems) })
+        });
+        
+        if (response.ok) {
+            selectedFootprintItems.clear();
+            await loadFootprints();
+            showToast('已删除选中足迹');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function clearAllFootprints() {
+    if (!footprintsData.footprints || footprintsData.footprints.length === 0) {
+        showToast('暂无足迹可清空');
+        return;
+    }
+    
+    if (!confirm('确定要清空所有足迹吗？')) return;
+    
+    try {
+        const response = await fetch('/api/footprints/clear', { method: 'DELETE' });
+        
+        if (response.ok) {
+            selectedFootprintItems.clear();
+            await loadFootprints();
+            showToast('足迹已清空');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '清空失败');
+        }
+    } catch (error) {
+        showToast('清空失败，请重试');
+    }
+}
+
+function switchAdminTab(tab) {
+    currentAdminTab = tab;
+    document.querySelectorAll('.admin-tabs .tab-btn').forEach(btn => {
+        btn.classList.remove('active');
+        if (btn.textContent.includes(tab === 'products' ? '商品管理' : '系统设置')) {
+            btn.classList.add('active');
+        }
+    });
+    
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-settings-section').style.display = tab === 'settings' ? 'block' : 'none';
+}
+
+async function loadFootprintTTLSetting() {
+    try {
+        const response = await fetch('/api/admin/settings/footprint-ttl');
+        if (response.ok) {
+            const data = await response.json();
+            document.getElementById('footprint-ttl-seconds').value = data.setting_value;
+        }
+    } catch (error) {
+        console.error('Load footprint TTL error:', error);
+    }
+}
+
+function setFootprintTTL(seconds) {
+    document.getElementById('footprint-ttl-seconds').value = seconds;
+}
+
+async function saveFootprintTTL() {
+    const ttlSeconds = parseInt(document.getElementById('footprint-ttl-seconds').value);
+    
+    if (!ttlSeconds || ttlSeconds < 1) {
+        showToast('有效期必须大于等于1秒');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/admin/settings/footprint-ttl', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ttl_seconds: ttlSeconds })
+        });
+        
+        if (response.ok) {
+            showToast('保存成功！过期足迹已自动清理');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '保存失败');
+        }
+    } catch (error) {
+        showToast('保存失败，请重试');
     }
 }
