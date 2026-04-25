@@ -328,6 +328,11 @@ async function viewProduct(productId) {
         
         updateTotalPrice();
         
+        const contactSellerBtn = document.getElementById('detail-contact-seller');
+        contactSellerBtn.onclick = () => {
+            contactSellerFromProduct(product.id);
+        };
+        
         const purchaseSection = document.getElementById('purchase-section');
         const loginHint = document.getElementById('login-hint');
         
@@ -1317,6 +1322,8 @@ async function openConversation(conversationId, displayName) {
 
     renderConversations();
     await loadMessages();
+    await loadConversations();
+    loadUnreadCount();
 }
 
 async function loadMessages() {
@@ -1468,7 +1475,16 @@ async function contactSellerFromProduct(productId) {
     }
 
     try {
-        const product = currentProduct;
+        let product = currentProduct;
+        
+        if (!product || product.id !== productId) {
+            const productResponse = await fetch(`/api/products/${productId}`);
+            if (productResponse.ok) {
+                product = await productResponse.json();
+            } else {
+                throw new Error('商品不存在');
+            }
+        }
         
         const initialMessage = `我对商品「${product.name}」感兴趣，价格 ¥${product.price.toFixed(2)}`;
 

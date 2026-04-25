@@ -781,6 +781,14 @@ app.get('/api/conversations', isAuthenticated, async (req, res) => {
                 WHERE c.merchant_id = ?
                 ORDER BY c.updated_at DESC
             `, [MERCHANT_ID]);
+
+            for (let conv of conversations) {
+                const unreadResult = await getQuery(`
+                    SELECT COUNT(*) as count FROM messages 
+                    WHERE conversation_id = ? AND sender_id = ? AND is_read = 0
+                `, [conv.id, conv.user_id]);
+                conv.unread_count = unreadResult.count || 0;
+            }
         } else {
             conversations = await allQuery(`
                 SELECT c.*, u.username as merchant_name
@@ -789,6 +797,14 @@ app.get('/api/conversations', isAuthenticated, async (req, res) => {
                 WHERE c.user_id = ?
                 ORDER BY c.updated_at DESC
             `, [userId]);
+
+            for (let conv of conversations) {
+                const unreadResult = await getQuery(`
+                    SELECT COUNT(*) as count FROM messages 
+                    WHERE conversation_id = ? AND sender_id = ? AND is_read = 0
+                `, [conv.id, conv.merchant_id]);
+                conv.unread_count = unreadResult.count || 0;
+            }
         }
 
         res.json(conversations);
@@ -828,16 +844,16 @@ app.get('/api/conversations/:id/messages', isAuthenticated, async (req, res) => 
             ORDER BY m.created_at ASC
         `, [conversationId]);
 
-        if (!isAdmin) {
+        if (isAdmin) {
+            await runQuery(`
+                UPDATE messages SET is_read = 1 
+                WHERE conversation_id = ? AND sender_id = ? AND is_read = 0
+            `, [conversationId, conversation.user_id]);
+        } else {
             await runQuery(`
                 UPDATE messages SET is_read = 1 
                 WHERE conversation_id = ? AND sender_id = ? AND is_read = 0
             `, [conversationId, MERCHANT_ID]);
-            
-            await runQuery(`
-                UPDATE conversations SET unread_count = 0 
-                WHERE id = ?
-            `, [conversationId]);
         }
 
         const enrichedMessages = await enrichMessagesWithRelatedInfo(messages);
