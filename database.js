@@ -5,6 +5,16 @@ const path = require('path');
 const dbPath = path.join(__dirname, 'ecommerce.db');
 const db = new sqlite3.Database(dbPath);
 
+function formatDate(date) {
+  return date.toISOString().replace('T', ' ').substr(0, 19);
+}
+
+function addHours(date, hours) {
+  const result = new Date(date);
+  result.setHours(result.getHours() + hours);
+  return result;
+}
+
 function runQuery(sql, params = []) {
   return new Promise((resolve, reject) => {
     db.run(sql, params, function(err) {
@@ -85,6 +95,51 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS group_deals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      group_price REAL NOT NULL,
+      required_people INTEGER NOT NULL DEFAULT 2,
+      duration_hours INTEGER NOT NULL DEFAULT 24,
+      start_time DATETIME,
+      end_time DATETIME,
+      is_active INTEGER DEFAULT 1,
+      stock INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS group_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      deal_id INTEGER NOT NULL,
+      initiator_id INTEGER NOT NULL,
+      current_people INTEGER DEFAULT 1,
+      status TEXT DEFAULT 'pending',
+      expire_time DATETIME NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (deal_id) REFERENCES group_deals(id),
+      FOREIGN KEY (initiator_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS group_participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_order_id INTEGER NOT NULL,
+      user_id INTEGER NOT NULL,
+      order_id INTEGER,
+      status TEXT DEFAULT 'pending',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (group_order_id) REFERENCES group_orders(id),
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      UNIQUE(group_order_id, user_id)
+    )
+  `);
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
@@ -160,5 +215,7 @@ module.exports = {
   db,
   runQuery,
   getQuery,
-  allQuery
+  allQuery,
+  formatDate,
+  addHours
 };
