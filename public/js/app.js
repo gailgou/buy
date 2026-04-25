@@ -6,6 +6,9 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentSpecs = { categories: [], skus: [] };
+let selectedSpecs = {};
+let currentSku = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -288,7 +291,10 @@ function renderProducts(products, containerId, isAdmin) {
                         <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
                     </div>
                 ` : `
-                    <button class="btn btn-primary btn-block" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    <div class="product-actions">
+                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                    </div>
                 `}
             </div>
         </div>
@@ -297,18 +303,45 @@ function renderProducts(products, containerId, isAdmin) {
 
 async function viewProduct(productId) {
     try {
-        const response = await fetch(`/api/products/${productId}`);
-        const product = await response.json();
+        const [productResponse, specsResponse] = await Promise.all([
+            fetch(`/api/products/${productId}`),
+            fetch(`/api/products/${productId}/specs`)
+        ]);
         
+        const product = await productResponse.json();
         currentProduct = product;
+        
+        if (specsResponse.ok) {
+            currentSpecs = await specsResponse.json();
+        } else {
+            currentSpecs = { categories: [], skus: [] };
+        }
+        
+        selectedSpecs = {};
+        currentSku = null;
         
         document.getElementById('detail-image').src = product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 300%22><rect fill=%22%23f0f0f0%22 width=%22300%22 height=%22300%22/><text x=%22150%22 y=%22160%22 text-anchor=%22middle%22 fill=%22%23999%22 font-size=%2220%22>暂无图片</text></svg>';
         document.getElementById('detail-name').textContent = product.name;
         document.getElementById('detail-price').textContent = product.price.toFixed(2);
         document.getElementById('detail-stock').textContent = product.stock;
         document.getElementById('detail-description').textContent = product.description || '暂无描述';
+        
+        const originalPriceEl = document.getElementById('detail-original-price');
+        originalPriceEl.style.display = 'none';
+        
         document.getElementById('purchase-quantity').value = 1;
         document.getElementById('purchase-quantity').max = product.stock;
+        
+        const specSelection = document.getElementById('spec-selection');
+        const specError = document.getElementById('spec-error');
+        specError.style.display = 'none';
+        
+        if (currentSpecs.categories && currentSpecs.categories.length > 0) {
+            renderSpecSelection();
+            specSelection.style.display = 'block';
+        } else {
+            specSelection.style.display = 'none';
+        }
         
         updateTotalPrice();
         
@@ -325,8 +358,199 @@ async function viewProduct(productId) {
         
         showModal('product');
     } catch (error) {
+        console.error('View product error:', error);
         showToast('加载商品详情失败');
     }
+}
+
+function renderSpecSelection() {
+    const specSelection = document.getElementById('spec-selection');
+    const categories = currentSpecs.categories || [];
+    
+    if (categories.length === 0) {
+        specSelection.style.display = 'none';
+        return;
+    }
+    
+    specSelection.innerHTML = categories.map(category => `
+        <div class="spec-category" data-category-id="${category.id}">
+            <div class="spec-category-name">${category.name}</div>
+            <div class="spec-options">
+                ${category.options.map(option => {
+                    const isDisabled = isOptionDisabled(category.id, option.id);
+                    const isSelected = selectedSpecs[category.id] === option.id;
+                    
+                    let optionClass = 'spec-option';
+                    if (isDisabled) optionClass += ' disabled';
+                    if (isSelected) optionClass += ' selected';
+                    
+                    if (option.image) {
+                        return `
+                            <div class="${optionClass}" 
+                                 data-category-id="${category.id}" 
+                                 data-option-id="${option.id}"
+                                 data-option-name="${option.name}"
+                                 onclick="selectSpec(${category.id}, ${option.id}, '${option.name.replace(/'/g, "\\'")}')">
+                                <img src="${option.image}" alt="${option.name}" class="spec-option-image">
+                                <span class="spec-option-label">${option.name}</span>
+                            </div>
+                        `;
+                    } else {
+                        return `
+                            <div class="${optionClass}" 
+                                 data-category-id="${category.id}" 
+                                 data-option-id="${option.id}"
+                                 data-option-name="${option.name}"
+                                 onclick="selectSpec(${category.id}, ${option.id}, '${option.name.replace(/'/g, "\\'")}')">
+                                ${option.name}
+                            </div>
+                        `;
+                    }
+                }).join('')}
+            </div>
+        </div>
+    `).join('');
+}
+
+function isOptionDisabled(categoryId, optionId) {
+    if (!currentSpecs.skus || currentSpecs.skus.length === 0) {
+        return false;
+    }
+    
+    const otherSelections = { ...selectedSpecs };
+    otherSelections[categoryId] = optionId;
+    
+    const categories = currentSpecs.categories || [];
+    const selectedCount = Object.keys(otherSelections).length;
+    
+    if (selectedCount < categories.length) {
+        return false;
+    }
+    
+    const matchedSku = currentSpecs.skus.find(sku => {
+        if (!sku.spec_values || sku.spec_values.length === 0) return false;
+        return categories.every(cat => {
+            const specValue = sku.spec_values.find(v => v.category_id === cat.id);
+            return specValue && otherSelections[cat.id] === specValue.option_id;
+        });
+    });
+    
+    return !matchedSku || matchedSku.stock <= 0;
+}
+
+function selectSpec(categoryId, optionId, optionName) {
+    const optionEl = document.querySelector(`.spec-option[data-category-id="${categoryId}"][data-option-id="${optionId}"]`);
+    if (optionEl && optionEl.classList.contains('disabled')) {
+        return;
+    }
+    
+    selectedSpecs[categoryId] = optionId;
+    
+    renderSpecSelection();
+    updateSpecDisplay();
+}
+
+function updateSpecDisplay() {
+    const categories = currentSpecs.categories || [];
+    const specError = document.getElementById('spec-error');
+    
+    const allSelected = categories.every(cat => selectedSpecs[cat.id] !== undefined);
+    
+    if (!allSelected && categories.length > 0) {
+        specError.textContent = '请选择完整的规格';
+        specError.style.display = 'block';
+        currentSku = null;
+        return;
+    }
+    
+    if (categories.length === 0) {
+        specError.style.display = 'none';
+        currentSku = null;
+        return;
+    }
+    
+    const matchedSku = currentSpecs.skus.find(sku => {
+        if (!sku.spec_values || sku.spec_values.length === 0) return false;
+        return categories.every(cat => {
+            const specValue = sku.spec_values.find(v => v.category_id === cat.id);
+            return specValue && selectedSpecs[cat.id] === specValue.option_id;
+        });
+    });
+    
+    if (matchedSku) {
+        if (matchedSku.stock <= 0) {
+            specError.textContent = '该规格暂无库存';
+            specError.style.display = 'block';
+            currentSku = null;
+            return;
+        }
+        
+        specError.style.display = 'none';
+        currentSku = matchedSku;
+        
+        if (matchedSku.image) {
+            document.getElementById('detail-image').src = matchedSku.image;
+        }
+        
+        document.getElementById('detail-price').textContent = matchedSku.price.toFixed(2);
+        document.getElementById('detail-stock').textContent = matchedSku.stock;
+        
+        const originalPriceEl = document.getElementById('detail-original-price');
+        if (matchedSku.original_price && matchedSku.original_price > matchedSku.price) {
+            originalPriceEl.querySelector('span').textContent = matchedSku.original_price.toFixed(2);
+            originalPriceEl.style.display = 'inline';
+        } else {
+            originalPriceEl.style.display = 'none';
+        }
+        
+        document.getElementById('purchase-quantity').max = matchedSku.stock;
+        const currentQty = parseInt(document.getElementById('purchase-quantity').value) || 1;
+        if (currentQty > matchedSku.stock) {
+            document.getElementById('purchase-quantity').value = matchedSku.stock;
+        }
+        
+        updateTotalPrice();
+    } else {
+        specError.textContent = '该规格组合不存在';
+        specError.style.display = 'block';
+        currentSku = null;
+    }
+}
+
+function getSelectedSpecText() {
+    const categories = currentSpecs.categories || [];
+    const parts = [];
+    
+    for (const cat of categories) {
+        const optionId = selectedSpecs[cat.id];
+        if (optionId !== undefined) {
+            const option = cat.options.find(o => o.id === optionId);
+            if (option) {
+                parts.push(`${cat.name}: ${option.name}`);
+            }
+        }
+    }
+    
+    return parts.join(' | ');
+}
+
+function getSelectedSpecImage() {
+    if (currentSku && currentSku.image) {
+        return currentSku.image;
+    }
+    
+    const categories = currentSpecs.categories || [];
+    for (const cat of categories) {
+        const optionId = selectedSpecs[cat.id];
+        if (optionId !== undefined) {
+            const option = cat.options.find(o => o.id === optionId);
+            if (option && option.image) {
+                return option.image;
+            }
+        }
+    }
+    
+    return null;
 }
 
 function changeQuantity(delta) {
@@ -340,7 +564,12 @@ function changeQuantity(delta) {
 
 function updateTotalPrice() {
     const quantity = parseInt(document.getElementById('purchase-quantity').value) || 1;
-    const price = currentProduct ? currentProduct.price : 0;
+    let price = currentProduct ? currentProduct.price : 0;
+    
+    if (currentSku) {
+        price = currentSku.price;
+    }
+    
     const total = price * quantity;
     document.getElementById('total-price').textContent = total.toFixed(2);
 }
@@ -353,21 +582,43 @@ async function createOrder() {
         return;
     }
     
-    const quantity = parseInt(document.getElementById('purchase-quantity').value) || 1;
+    const categories = currentSpecs.categories || [];
+    const allSelected = categories.every(cat => selectedSpecs[cat.id] !== undefined);
     
-    if (currentProduct.stock < quantity) {
+    if (categories.length > 0 && !allSelected) {
+        showToast('请选择完整的规格');
+        return;
+    }
+    
+    if (categories.length > 0 && !currentSku) {
+        showToast('该规格组合不存在或暂无库存');
+        return;
+    }
+    
+    const quantity = parseInt(document.getElementById('purchase-quantity').value) || 1;
+    const stock = currentSku ? currentSku.stock : currentProduct.stock;
+    
+    if (stock < quantity) {
         showToast('库存不足');
         return;
     }
     
     try {
+        const body = {
+            product_id: currentProduct.id,
+            quantity: quantity
+        };
+        
+        if (currentSku) {
+            body.sku_id = currentSku.id;
+            body.spec_text = getSelectedSpecText();
+            body.spec_image = getSelectedSpecImage();
+        }
+        
         const response = await fetch('/api/orders/create', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                product_id: currentProduct.id,
-                quantity: quantity
-            })
+            body: JSON.stringify(body)
         });
         
         const data = await response.json();
@@ -496,12 +747,15 @@ function renderOrders(orders) {
         return;
     }
     
-    container.innerHTML = orders.map(order => `
+    container.innerHTML = orders.map(order => {
+        const orderImage = order.spec_image || order.product_image;
+        return `
         <div class="order-card">
-            <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+            <img src="${orderImage || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                  alt="${order.product_name}" class="order-image">
             <div class="order-info">
                 <h4>${order.product_name}</h4>
+                ${order.spec_text ? `<p class="order-spec">规格: ${order.spec_text}</p>` : ''}
                 <p>订单号: #${order.id}</p>
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
@@ -514,7 +768,7 @@ function renderOrders(orders) {
                 </div>
             ` : ''}
         </div>
-    `).join('');
+    `;}).join('');
 }
 
 async function payOrderFromList(orderId, productId, productName, productPrice, quantity, totalPrice) {
@@ -558,6 +812,7 @@ function editProduct(productId) {
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
             document.getElementById('add-product-title').textContent = '编辑商品';
+            document.getElementById('manage-spec-btn').style.display = 'block';
             showModal('add-product');
         })
         .catch(() => showToast('加载商品信息失败'));
@@ -571,7 +826,17 @@ function clearProductForm() {
     document.getElementById('product-price').value = '';
     document.getElementById('product-description').value = '';
     document.getElementById('add-product-title').textContent = '上架新商品';
+    document.getElementById('manage-spec-btn').style.display = 'none';
     clearPreview();
+}
+
+function openSpecManageFromEdit() {
+    const productId = document.getElementById('edit-product-id').value;
+    const productName = document.getElementById('product-name').value;
+    if (productId) {
+        hideModal('add-product');
+        openSpecManage(parseInt(productId), productName);
+    }
 }
 
 async function handleAddProduct(e) {
@@ -611,7 +876,19 @@ async function handleAddProduct(e) {
             clearProductForm();
             loadAdminProducts();
             loadProducts();
-            showToast(editId ? '商品更新成功！' : '商品上架成功！');
+            
+            if (!editId) {
+                const productName = document.getElementById('product-name').value;
+                setTimeout(() => {
+                    if (confirm('商品上架成功！是否立即设置商品规格？')) {
+                        openSpecManage(data.product_id, productName);
+                    } else {
+                        showToast('商品上架成功！');
+                    }
+                }, 300);
+            } else {
+                showToast('商品更新成功！');
+            }
         } else {
             showError('product-error', data.error);
         }
@@ -696,6 +973,7 @@ function renderCart() {
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
                     <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    ${item.spec_text ? `<p class="cart-item-spec">${item.spec_text}</p>` : ''}
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <div class="cart-item-quantity">
                         <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity - 1}, ${item.stock})">-</button>
@@ -725,6 +1003,7 @@ function renderCart() {
                      alt="${item.name}" class="cart-item-image">
                 <div class="cart-item-info">
                     <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    ${item.spec_text ? `<p class="cart-item-spec">${item.spec_text}</p>` : ''}
                     <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
                     <p class="out-of-stock-text">商品已无货，请删除或等待补货</p>
                 </div>
@@ -840,12 +1119,23 @@ function updateCartSelectionSummary() {
     }
 }
 
-async function addToCart(productId, quantity = 1) {
+async function addToCart(productId, quantity = 1, skuId = null, specText = null, specImage = null) {
     try {
+        const body = {
+            product_id: productId,
+            quantity: quantity
+        };
+        
+        if (skuId) {
+            body.sku_id = skuId;
+            body.spec_text = specText;
+            body.spec_image = specImage;
+        }
+        
         const response = await fetch('/api/cart/add', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ product_id: productId, quantity: quantity })
+            body: JSON.stringify(body)
         });
         
         const data = await response.json();
@@ -864,8 +1154,33 @@ async function addToCart(productId, quantity = 1) {
 async function addToCartFromDetail() {
     if (!currentProduct) return;
     
+    const categories = currentSpecs.categories || [];
+    const allSelected = categories.every(cat => selectedSpecs[cat.id] !== undefined);
+    
+    if (categories.length > 0 && !allSelected) {
+        showToast('请选择完整的规格');
+        return;
+    }
+    
+    if (categories.length > 0 && !currentSku) {
+        showToast('该规格组合不存在或暂无库存');
+        return;
+    }
+    
     const quantity = parseInt(document.getElementById('purchase-quantity').value) || 1;
-    const result = await addToCart(currentProduct.id, quantity);
+    
+    let result;
+    if (currentSku) {
+        result = await addToCart(
+            currentProduct.id, 
+            quantity, 
+            currentSku.id,
+            getSelectedSpecText(),
+            getSelectedSpecImage()
+        );
+    } else {
+        result = await addToCart(currentProduct.id, quantity);
+    }
     
     if (result.success) {
         showToast('已加入购物车', {
@@ -1093,45 +1408,6 @@ async function payCartCheckout() {
     }
 }
 
-function renderProducts(products, containerId, isAdmin) {
-    const container = document.getElementById(containerId);
-    
-    if (products.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state">
-                <div class="icon">📦</div>
-                <p>暂无商品</p>
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="${isAdmin ? '' : `viewProduct(${product.id})`}">
-            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
-                 alt="${product.name}" class="product-image">
-            <div class="product-content">
-                <h4 class="product-name">${product.name}</h4>
-                <p class="product-price">¥${product.price.toFixed(2)}</p>
-                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
-                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
-                </p>
-                ${isAdmin ? `
-                    <div class="admin-card-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); editProduct(${product.id})">编辑</button>
-                        <button class="btn btn-danger" onclick="event.stopPropagation(); deleteProduct(${product.id})">删除</button>
-                    </div>
-                ` : `
-                    <div class="product-actions">
-                        <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
-                        <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
-                    </div>
-                `}
-            </div>
-        </div>
-    `).join('');
-}
-
 async function quickAddToCart(productId) {
     const result = await addToCart(productId, 1);
     
@@ -1157,5 +1433,493 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    }
+}
+
+let currentSpecManageProduct = null;
+let pendingSkus = [];
+
+async function openSpecManage(productId, productName) {
+    currentSpecManageProduct = { id: productId, name: productName };
+    document.getElementById('spec-product-id').value = productId;
+    document.getElementById('spec-manage-title').textContent = `规格管理 - ${productName}`;
+    
+    await loadSpecCategories();
+    switchSpecTab('categories');
+    showModal('spec-manage');
+}
+
+function switchSpecTab(tab) {
+    document.querySelectorAll('.spec-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.spec-tab-content').forEach(content => content.style.display = 'none');
+    
+    event.target.classList.add('active');
+    document.getElementById(`spec-${tab}-tab`).style.display = 'block';
+    
+    if (tab === 'skus') {
+        loadSpecSkus();
+    }
+}
+
+async function loadSpecCategories() {
+    if (!currentSpecManageProduct) return;
+    
+    try {
+        const response = await fetch(`/api/products/${currentSpecManageProduct.id}/specs`);
+        const data = await response.json();
+        
+        currentSpecs = data;
+        renderSpecCategories();
+    } catch (error) {
+        console.error('Load specs error:', error);
+        showToast('加载规格失败');
+    }
+}
+
+function renderSpecCategories() {
+    const list = document.getElementById('spec-categories-list');
+    const empty = document.getElementById('spec-categories-empty');
+    const categories = currentSpecs.categories || [];
+    
+    if (categories.length === 0) {
+        list.style.display = 'none';
+        empty.style.display = 'block';
+        return;
+    }
+    
+    list.style.display = 'block';
+    empty.style.display = 'none';
+    
+    list.innerHTML = categories.map(cat => `
+        <div class="spec-category-card">
+            <div class="spec-category-header">
+                <h4>${cat.name}</h4>
+                <div class="spec-category-actions">
+                    <button class="btn btn-secondary btn-small" onclick="editCategory(${cat.id}, '${cat.name}')">编辑</button>
+                    <button class="btn btn-danger btn-small" onclick="deleteCategory(${cat.id})">删除</button>
+                    <button class="btn btn-info btn-small" onclick="showAddOptionModal(${cat.id})">+ 添加选项</button>
+                </div>
+            </div>
+            <div class="spec-options-grid">
+                ${(cat.options || []).map(opt => `
+                    <div class="spec-option-item">
+                        <div class="spec-option-display">
+                            ${opt.image ? `<img src="${opt.image}" class="spec-option-thumb">` : ''}
+                            <span class="spec-option-name">${opt.name}</span>
+                        </div>
+                        <div class="spec-option-actions">
+                            <button class="btn-icon" onclick="editOption(${opt.id}, ${cat.id}, '${opt.name}', '${opt.image || ''}')">✏️</button>
+                            <button class="btn-icon" onclick="deleteOption(${opt.id})">🗑️</button>
+                        </div>
+                    </div>
+                `).join('')}
+                ${(cat.options || []).length === 0 ? '<p class="empty-option-text">暂无选项，请添加</p>' : ''}
+            </div>
+        </div>
+    `).join('');
+}
+
+function showAddCategoryModal() {
+    document.getElementById('edit-category-id').value = '';
+    document.getElementById('category-name').value = '';
+    document.getElementById('category-modal-title').textContent = '添加规格类目';
+    document.getElementById('category-error').style.display = 'none';
+    showModal('add-category');
+}
+
+function editCategory(id, name) {
+    document.getElementById('edit-category-id').value = id;
+    document.getElementById('category-name').value = name;
+    document.getElementById('category-modal-title').textContent = '编辑规格类目';
+    document.getElementById('category-error').style.display = 'none';
+    showModal('add-category');
+}
+
+async function saveCategory() {
+    const id = document.getElementById('edit-category-id').value;
+    const name = document.getElementById('category-name').value.trim();
+    const errorEl = document.getElementById('category-error');
+    
+    if (!name) {
+        errorEl.textContent = '请输入类目名称';
+        errorEl.style.display = 'block';
+        return;
+    }
+    
+    try {
+        let response;
+        if (id) {
+            response = await fetch('/api/spec-categories/' + id, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name })
+            });
+        } else {
+            response = await fetch('/api/spec-categories', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    product_id: currentSpecManageProduct.id, 
+                    name 
+                })
+            });
+        }
+        
+        if (response.ok) {
+            hideModal('add-category');
+            await loadSpecCategories();
+            showToast(id ? '类目已更新' : '类目已添加');
+        } else {
+            const data = await response.json();
+            errorEl.textContent = data.error || '保存失败';
+            errorEl.style.display = 'block';
+        }
+    } catch (error) {
+        console.error('Save category error:', error);
+        errorEl.textContent = '保存失败，请重试';
+        errorEl.style.display = 'block';
+    }
+}
+
+async function deleteCategory(id) {
+    if (!confirm('确定要删除这个规格类目吗？该类目下的所有选项也将被删除。')) return;
+    
+    try {
+        const response = await fetch('/api/spec-categories/' + id, { method: 'DELETE' });
+        if (response.ok) {
+            await loadSpecCategories();
+            showToast('类目已删除');
+        } else {
+            showToast('删除失败');
+        }
+    } catch (error) {
+        console.error('Delete category error:', error);
+        showToast('删除失败');
+    }
+}
+
+function showAddOptionModal(categoryId) {
+    document.getElementById('edit-option-id').value = '';
+    document.getElementById('option-category-id').value = categoryId;
+    document.getElementById('option-name').value = '';
+    document.getElementById('option-image-file').value = '';
+    document.getElementById('option-image-url').value = '';
+    document.getElementById('option-modal-title').textContent = '添加规格选项';
+    document.getElementById('option-error').style.display = 'none';
+    showModal('add-option');
+}
+
+function editOption(id, categoryId, name, image) {
+    document.getElementById('edit-option-id').value = id;
+    document.getElementById('option-category-id').value = categoryId;
+    document.getElementById('option-name').value = name;
+    document.getElementById('option-image-file').value = '';
+    document.getElementById('option-image-url').value = image || '';
+    document.getElementById('option-modal-title').textContent = '编辑规格选项';
+    document.getElementById('option-error').style.display = 'none';
+    showModal('add-option');
+}
+
+async function saveOption() {
+    const id = document.getElementById('edit-option-id').value;
+    const categoryId = document.getElementById('option-category-id').value;
+    const name = document.getElementById('option-name').value.trim();
+    const imageUrl = document.getElementById('option-image-url').value.trim();
+    const imageFile = document.getElementById('option-image-file').files[0];
+    const errorEl = document.getElementById('option-error');
+    
+    if (!name) {
+        errorEl.textContent = '请输入选项名称';
+        errorEl.style.display = 'block';
+        return;
+    }
+    
+    try {
+        const formData = new FormData();
+        formData.append('name', name);
+        if (imageUrl) {
+            formData.append('image_url', imageUrl);
+        }
+        if (imageFile) {
+            formData.append('image', imageFile);
+        }
+        if (!id) {
+            formData.append('category_id', categoryId);
+        }
+        
+        let response;
+        if (id) {
+            response = await fetch('/api/spec-options/' + id, {
+                method: 'PUT',
+                body: formData
+            });
+        } else {
+            response = await fetch('/api/spec-options', {
+                method: 'POST',
+                body: formData
+            });
+        }
+        
+        if (response.ok) {
+            hideModal('add-option');
+            await loadSpecCategories();
+            showToast(id ? '选项已更新' : '选项已添加');
+        } else {
+            const data = await response.json();
+            errorEl.textContent = data.error || '保存失败';
+            errorEl.style.display = 'block';
+        }
+    } catch (error) {
+        console.error('Save option error:', error);
+        errorEl.textContent = '保存失败，请重试';
+        errorEl.style.display = 'block';
+    }
+}
+
+async function deleteOption(id) {
+    if (!confirm('确定要删除这个规格选项吗？')) return;
+    
+    try {
+        const response = await fetch('/api/spec-options/' + id, { method: 'DELETE' });
+        if (response.ok) {
+            await loadSpecCategories();
+            showToast('选项已删除');
+        } else {
+            showToast('删除失败');
+        }
+    } catch (error) {
+        console.error('Delete option error:', error);
+        showToast('删除失败');
+    }
+}
+
+async function loadSpecSkus() {
+    if (!currentSpecManageProduct) return;
+    
+    try {
+        const response = await fetch(`/api/products/${currentSpecManageProduct.id}/specs`);
+        const data = await response.json();
+        
+        currentSpecs = data;
+        
+        if (data.skus && data.skus.length > 0) {
+            pendingSkus = data.skus.map(sku => ({
+                id: sku.id,
+                spec_values: sku.spec_values,
+                price: sku.price,
+                original_price: sku.original_price || null,
+                stock: sku.stock,
+                image: sku.image || null
+            }));
+        } else {
+            pendingSkus = [];
+        }
+        
+        renderSpecSkus();
+    } catch (error) {
+        console.error('Load SKUs error:', error);
+        showToast('加载 SKU 失败');
+    }
+}
+
+function generateSkus() {
+    const categories = currentSpecs.categories || [];
+    
+    if (categories.length === 0) {
+        showToast('请先添加规格类目和选项');
+        return;
+    }
+    
+    const validCategories = categories.filter(cat => cat.options && cat.options.length > 0);
+    
+    if (validCategories.length === 0) {
+        showToast('每个规格类目至少需要一个选项');
+        return;
+    }
+    
+    const existingCombos = new Map();
+    pendingSkus.forEach(sku => {
+        const key = JSON.stringify(sku.spec_values.sort((a, b) => a.category_id - b.category_id));
+        existingCombos.set(key, sku);
+    });
+    
+    function cartesian(arrays) {
+        return arrays.reduce((a, b) => 
+            a.flatMap(x => b.map(y => [...x, y])), [[]]);
+    }
+    
+    const allOptions = validCategories.map(cat => 
+        cat.options.map(opt => ({
+            category_id: cat.id,
+            category_name: cat.name,
+            option_id: opt.id,
+            option_name: opt.name
+        }))
+    );
+    
+    const combinations = cartesian(allOptions);
+    
+    const newPendingSkus = combinations.map(combo => {
+        const specValues = combo.map(c => ({
+            category_id: c.category_id,
+            category_name: c.category_name,
+            option_id: c.option_id,
+            option_name: c.option_name
+        }));
+        
+        const key = JSON.stringify(specValues.sort((a, b) => a.category_id - b.category_id));
+        
+        if (existingCombos.has(key)) {
+            return existingCombos.get(key);
+        }
+        
+        return {
+            id: null,
+            spec_values: specValues,
+            price: currentProduct ? currentProduct.price : 0,
+            original_price: null,
+            stock: 0,
+            image: null
+        };
+    });
+    
+    pendingSkus = newPendingSkus;
+    renderSpecSkus();
+    showToast(`已生成 ${pendingSkus.length} 个 SKU 组合`);
+}
+
+function clearAllSkus() {
+    if (!confirm('确定要清空所有 SKU 吗？')) return;
+    
+    pendingSkus = [];
+    renderSpecSkus();
+    showToast('已清空');
+}
+
+function renderSpecSkus() {
+    const list = document.getElementById('spec-skus-list');
+    const empty = document.getElementById('spec-skus-empty');
+    const saveSection = document.getElementById('save-skus-section');
+    
+    if (pendingSkus.length === 0) {
+        list.style.display = 'none';
+        empty.style.display = 'block';
+        saveSection.style.display = 'none';
+        return;
+    }
+    
+    list.style.display = 'block';
+    empty.style.display = 'none';
+    saveSection.style.display = 'block';
+    
+    list.innerHTML = `
+        <table class="sku-table">
+            <thead>
+                <tr>
+                    <th>规格组合</th>
+                    <th>售价 (¥)</th>
+                    <th>活动价 (¥)</th>
+                    <th>库存</th>
+                    <th>SKU图片</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${pendingSkus.map((sku, index) => {
+                    const specText = sku.spec_values.map(v => `${v.category_name}: ${v.option_name}`).join(' / ');
+                    return `
+                        <tr class="sku-row" data-index="${index}">
+                            <td class="sku-specs">${specText}</td>
+                            <td>
+                                <input type="number" class="sku-input sku-price" value="${sku.price}" 
+                                       min="0.01" step="0.01" placeholder="售价">
+                            </td>
+                            <td>
+                                <input type="number" class="sku-input sku-original-price" value="${sku.original_price || ''}" 
+                                       min="0.01" step="0.01" placeholder="活动价">
+                            </td>
+                            <td>
+                                <input type="number" class="sku-input sku-stock" value="${sku.stock}" 
+                                       min="0" placeholder="库存">
+                            </td>
+                            <td>
+                                <div class="sku-image-input">
+                                    ${sku.image ? `<img src="${sku.image}" class="sku-thumb-preview">` : ''}
+                                    <input type="url" class="sku-input sku-image" value="${sku.image || ''}" 
+                                           placeholder="图片URL">
+                                </div>
+                            </td>
+                            <td>
+                                <button class="btn btn-danger btn-small" onclick="removeSkuAt(${index})">移除</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('')}
+            </tbody>
+        </table>
+    `;
+}
+
+function removeSkuAt(index) {
+    pendingSkus.splice(index, 1);
+    renderSpecSkus();
+}
+
+async function saveAllSkus() {
+    const rows = document.querySelectorAll('.sku-row');
+    const skusToSave = [];
+    
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const index = parseInt(row.dataset.index);
+        const sku = pendingSkus[index];
+        
+        const price = parseFloat(row.querySelector('.sku-price').value) || 0;
+        const originalPrice = row.querySelector('.sku-original-price').value ? parseFloat(row.querySelector('.sku-original-price').value) : null;
+        const stock = parseInt(row.querySelector('.sku-stock').value) || 0;
+        const image = row.querySelector('.sku-image').value || null;
+        
+        skusToSave.push({
+            id: sku.id,
+            spec_values: sku.spec_values,
+            price,
+            original_price: originalPrice,
+            stock,
+            image
+        });
+    }
+    
+    if (skusToSave.length === 0) {
+        showToast('没有可保存的 SKU');
+        return;
+    }
+    
+    const invalid = skusToSave.some(s => s.price <= 0);
+    if (invalid) {
+        showToast('售价必须大于 0');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/skus/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: currentSpecManageProduct.id,
+                skus: skusToSave
+            })
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            showToast(`已保存 ${data.saved_count} 个 SKU`);
+            await loadSpecSkus();
+        } else {
+            const errorData = await response.json();
+            showToast(errorData.error || '保存失败');
+        }
+    } catch (error) {
+        console.error('Save SKUs error:', error);
+        showToast('保存失败，请重试');
     }
 }

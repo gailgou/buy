@@ -1,8 +1,10 @@
 const sqlite3 = require('sqlite3').verbose();
 const bcrypt = require('bcryptjs');
 const path = require('path');
+const fs = require('fs');
 
 const dbPath = path.join(__dirname, 'ecommerce.db');
+const dbBackupPath = path.join(__dirname, 'ecommerce_backup.db');
 const db = new sqlite3.Database(dbPath);
 
 function runQuery(sql, params = []) {
@@ -32,6 +34,22 @@ function allQuery(sql, params = []) {
   });
 }
 
+async function tableExists(tableName) {
+  const result = await getQuery(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+    [tableName]
+  );
+  return result !== undefined;
+}
+
+async function columnExists(tableName, columnName) {
+  const result = await getQuery(`PRAGMA table_info(${tableName})`);
+  if (!result) return false;
+  
+  const columns = await allQuery(`PRAGMA table_info(${tableName})`);
+  return columns.some(col => col.name === columnName);
+}
+
 async function initDatabase() {
   await runQuery(`
     CREATE TABLE IF NOT EXISTS users (
@@ -44,44 +62,140 @@ async function initDatabase() {
     )
   `);
 
-  await runQuery(`
-    CREATE TABLE IF NOT EXISTS products (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      image TEXT,
-      stock INTEGER DEFAULT 0,
-      price REAL NOT NULL,
-      description TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
+  const productsTableExists = await tableExists('products');
+  const productsHasSpecColumns = productsTableExists && await columnExists('products', 'has_specs');
+
+  if (!productsTableExists) {
+    await runQuery(`
+      CREATE TABLE products (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        image TEXT,
+        stock INTEGER DEFAULT 0,
+        price REAL NOT NULL,
+        description TEXT,
+        has_specs INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+  } else if (!productsHasSpecColumns) {
+    try {
+      await runQuery(`ALTER TABLE products ADD COLUMN has_specs INTEGER DEFAULT 0`);
+    } catch (e) {
+      console.log('Column already exists or error:', e.message);
+    }
+  }
+
+  const ordersTableExists = await tableExists('orders');
+  const ordersHasSpecColumns = ordersTableExists && await columnExists('orders', 'sku_id');
+
+  if (!ordersTableExists) {
+    await runQuery(`
+      CREATE TABLE orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        sku_id INTEGER,
+        quantity INTEGER NOT NULL,
+        total_price REAL NOT NULL,
+        status TEXT DEFAULT 'unpaid',
+        spec_text TEXT,
+        spec_image TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (product_id) REFERENCES products(id),
+        FOREIGN KEY (sku_id) REFERENCES product_skus(id)
+      )
+    `);
+  } else if (!ordersHasSpecColumns) {
+    try {
+      await runQuery(`ALTER TABLE orders ADD COLUMN sku_id INTEGER`);
+      await runQuery(`ALTER TABLE orders ADD COLUMN spec_text TEXT`);
+      await runQuery(`ALTER TABLE orders ADD COLUMN spec_image TEXT`);
+    } catch (e) {
+      console.log('Column already exists or error:', e.message);
+    }
+  }
+
+  const cartTableExists = await tableExists('cart');
+  const cartHasSpecColumns = cartTableExists && await columnExists('cart', 'sku_id');
+
+  if (!cartTableExists) {
+    await runQuery(`
+      CREATE TABLE cart (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER,
+        session_id TEXT,
+        product_id INTEGER NOT NULL,
+        sku_id INTEGER,
+        quantity INTEGER NOT NULL DEFAULT 1,
+        spec_text TEXT,
+        spec_image TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id),
+        FOREIGN KEY (product_id) REFERENCES products(id),
+        FOREIGN KEY (sku_id) REFERENCES product_skus(id),
+        UNIQUE(user_id, product_id, sku_id),
+        UNIQUE(session_id, product_id, sku_id)
+      )
+    `);
+  } else if (!cartHasSpecColumns) {
+    try {
+      await runQuery(`ALTER TABLE cart ADD COLUMN sku_id INTEGER`);
+      await runQuery(`ALTER TABLE cart ADD COLUMN spec_text TEXT`);
+      await runQuery(`ALTER TABLE cart ADD COLUMN spec_image TEXT`);
+    } catch (e) {
+      console.log('Column already exists or error:', e.message);
+    }
+  }
 
   await runQuery(`
-    CREATE TABLE IF NOT EXISTS orders (
+    CREATE TABLE IF NOT EXISTS spec_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
       product_id INTEGER NOT NULL,
-      quantity INTEGER NOT NULL,
-      total_price REAL NOT NULL,
-      status TEXT DEFAULT 'unpaid',
+      name TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
     )
   `);
 
   await runQuery(`
-    CREATE TABLE IF NOT EXISTS cart (
+    CREATE TABLE IF NOT EXISTS spec_options (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER,
-      session_id TEXT,
-      product_id INTEGER NOT NULL,
-      quantity INTEGER NOT NULL DEFAULT 1,
+      category_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      image TEXT,
+      sort_order INTEGER DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (user_id) REFERENCES users(id),
-      FOREIGN KEY (product_id) REFERENCES products(id),
-      UNIQUE(user_id, product_id),
-      UNIQUE(session_id, product_id)
+      FOREIGN KEY (category_id) REFERENCES spec_categories(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS product_skus (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      spec_combination TEXT NOT NULL,
+      price REAL NOT NULL,
+      original_price REAL,
+      stock INTEGER DEFAULT 0,
+      image TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS sku_spec_values (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sku_id INTEGER NOT NULL,
+      category_id INTEGER NOT NULL,
+      option_id INTEGER NOT NULL,
+      option_name TEXT NOT NULL,
+      FOREIGN KEY (sku_id) REFERENCES product_skus(id),
+      FOREIGN KEY (category_id) REFERENCES spec_categories(id),
+      FOREIGN KEY (option_id) REFERENCES spec_options(id)
     )
   `);
 
