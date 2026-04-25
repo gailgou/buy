@@ -94,6 +94,38 @@ async function initDatabase() {
     `, ['admin', hashedPassword, 0, 1]);
   }
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS conversations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      merchant_id INTEGER NOT NULL DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      last_message TEXT,
+      unread_count INTEGER DEFAULT 0,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (merchant_id) REFERENCES users(id),
+      UNIQUE(user_id, merchant_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL,
+      sender_id INTEGER NOT NULL,
+      sender_type TEXT NOT NULL DEFAULT 'user',
+      content TEXT NOT NULL,
+      message_type TEXT NOT NULL DEFAULT 'text',
+      related_id INTEGER,
+      related_type TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      is_read INTEGER DEFAULT 0,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id),
+      FOREIGN KEY (sender_id) REFERENCES users(id)
+    )
+  `);
+
   const sampleProducts = await getQuery('SELECT COUNT(*) as count FROM products');
   if (sampleProducts.count === 0) {
     const products = [
