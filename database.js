@@ -63,6 +63,8 @@ async function initDatabase() {
       product_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
+      original_price REAL NOT NULL DEFAULT 0,
+      discount_amount REAL NOT NULL DEFAULT 0,
       status TEXT DEFAULT 'unpaid',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
@@ -82,6 +84,53 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id),
       UNIQUE(user_id, product_id),
       UNIQUE(session_id, product_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS discount_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      description TEXT,
+      tiers TEXT,
+      threshold_type TEXT,
+      threshold_value REAL,
+      is_active INTEGER DEFAULT 0,
+      start_time DATETIME,
+      end_time DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS discount_products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      discount_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      combo_group INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (discount_id) REFERENCES discount_rules(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(discount_id, product_id, combo_group)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS order_discounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      discount_id INTEGER,
+      discount_name TEXT,
+      discount_type TEXT,
+      original_amount REAL NOT NULL,
+      discount_amount REAL NOT NULL,
+      final_amount REAL NOT NULL,
+      discount_details TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id),
+      FOREIGN KEY (discount_id) REFERENCES discount_rules(id)
     )
   `);
 

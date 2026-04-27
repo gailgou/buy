@@ -6,6 +6,10 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentAdminTab = 'products';
+let allProducts = [];
+let selectedDiscountProducts = [];
+let editingDiscountId = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -19,6 +23,7 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('discount-form').addEventListener('submit', handleSaveDiscount);
 }
 
 async function checkAuth() {
@@ -1006,50 +1011,89 @@ async function checkoutCart() {
         return;
     }
 
-    let totalPrice = 0;
     const itemIds = [];
     const details = [];
+    const discountInfo = await loadCartDiscounts();
 
     selectedInStock.forEach(item => {
         const itemTotal = item.price * item.quantity;
-        totalPrice += itemTotal;
         itemIds.push(item.id);
+        
+        const discountItem = discountInfo ? discountInfo.items?.find(i => i.id === item.id) : null;
+        const finalPrice = discountItem ? discountItem.final_price : item.price;
+        const discountAmount = discountItem ? discountItem.discount_amount : 0;
+        
         details.push({
             name: item.name,
             image: item.image,
             price: item.price,
+            final_price: finalPrice,
+            discount_amount: discountAmount,
             quantity: item.quantity,
-            total: itemTotal
+            total: itemTotal,
+            final_total: finalPrice * item.quantity,
+            applied_discount: discountItem?.applied_discount
         });
     });
 
-    pendingCartCheckout = { itemIds, totalPrice, details };
+    const originalTotal = discountInfo ? discountInfo.original_total : 
+        details.reduce((sum, d) => sum + d.total, 0);
+    const discountTotal = discountInfo ? discountInfo.discount_total : 0;
+    const finalTotal = discountInfo ? discountInfo.final_total : originalTotal;
+
+    pendingCartCheckout = { itemIds, totalPrice: finalTotal, details };
 
     document.getElementById('cart-checkout-items').innerHTML = details.map(item => `
         <div class="checkout-item">
             <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" alt="${item.name}">
             <div class="checkout-info">
                 <h4>${item.name}</h4>
-                <p>单价: ¥${item.price.toFixed(2)}</p>
+                <p>单价: 
+                    ${item.discount_amount > 0 ? `
+                        <span class="original-price-striked">¥${item.price.toFixed(2)}</span>
+                        <span class="discounted-price">¥${item.final_price.toFixed(2)}</span>
+                    ` : `¥${item.price.toFixed(2)}`}
+                </p>
                 <p>数量: ${item.quantity} 件</p>
-                <p style="font-weight: 600; color: #e74c3c;">小计: ¥${item.total.toFixed(2)}</p>
+                <p style="font-weight: 600; color: #e74c3c;">
+                    小计: 
+                    ${item.discount_amount > 0 ? `
+                        <span class="original-price-striked">¥${item.total.toFixed(2)}</span>
+                        <span class="discounted-price">¥${item.final_total.toFixed(2)}</span>
+                        <span class="discount-badge">-¥${(item.discount_amount).toFixed(2)}</span>
+                    ` : `¥${item.total.toFixed(2)}`}
+                </p>
+                ${item.applied_discount ? `
+                    <p class="discount-info">
+                        优惠: ${item.applied_discount.name} 
+                        ${item.applied_discount.tier ? `(买${item.applied_discount.tier.quantity}件${(item.applied_discount.discount_rate * 10).toFixed(1)}折)` : ''}
+                    </p>
+                ` : ''}
             </div>
         </div>
     `).join('');
 
-    document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
+    if (discountTotal > 0) {
+        document.getElementById('cart-checkout-total').innerHTML = `
+            <span class="original-price-striked">¥${originalTotal.toFixed(2)}</span>
+            <span class="discount-badge">-¥${discountTotal.toFixed(2)}</span>
+            <span class="discounted-price">¥${finalTotal.toFixed(2)}</span>
+        `;
+    } else {
+        document.getElementById('cart-checkout-total').textContent = originalTotal.toFixed(2);
+    }
     document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
 
     const balanceRow = document.getElementById('cart-balance-row');
     const payBtn = document.getElementById('cart-pay-btn');
     const rechargeBtn = document.getElementById('cart-recharge-btn');
 
-    if (currentUser.balance >= totalPrice) {
+    if (currentUser.balance >= finalTotal) {
         balanceRow.style.display = 'none';
         payBtn.style.display = 'inline-block';
         rechargeBtn.style.display = 'none';
     } else {
-        const diff = totalPrice - currentUser.balance;
+        const diff = finalTotal - currentUser.balance;
         document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
         balanceRow.style.display = 'flex';
         payBtn.style.display = 'none';
@@ -1078,7 +1122,7 @@ async function payCartCheckout() {
             hideModal('cart-checkout');
             currentUser.balance = data.new_balance;
             document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
-            selectedCartItems.clear();
+            selectedInStockItems.clear();
             await loadCart();
             showToast(`付款成功！订单号: ${data.order_ids.join(', ')}`);
         } else {
@@ -1155,7 +1199,743 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        switchAdminTab('products');
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'combo-zone') {
+        loadComboZone();
+    }
+}
+
+function switchAdminTab(tab) {
+    currentAdminTab = tab;
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.admin-section').forEach(section => section.style.display = 'none');
+    
+    const tabBtn = document.querySelector(`.admin-tab-btn[onclick="switchAdminTab('${tab}')"]`);
+    if (tabBtn) tabBtn.classList.add('active');
+    
+    document.getElementById(`admin-${tab}-section`).style.display = 'block';
+    
+    if (tab === 'discounts') {
+        loadDiscounts();
+    }
+}
+
+async function loadComboZone() {
+    try {
+        const response = await fetch('/api/discounts/combo/zone');
+        const combos = await response.json();
+        renderComboZone(combos);
+    } catch (error) {
+        console.error('Load combo zone error:', error);
+        showToast('加载组合专区失败');
+    }
+}
+
+function renderComboZone(combos) {
+    const container = document.getElementById('combo-zone-container');
+    
+    if (combos.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎁</div>
+                <p>暂无组合优惠活动</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = combos.map(combo => {
+        const groups = Object.keys(combo.grouped_products || {}).map(Number).sort((a, b) => a - b);
+        const tiersHtml = (combo.tiers || []).sort((a, b) => a.quantity - b.quantity).map(tier => 
+            `<span class="tier-badge">买${tier.quantity}件${(tier.discount * 10).toFixed(1)}折</span>`
+        ).join(' ');
+        
+        return `
+            <div class="combo-card">
+                <div class="combo-header">
+                    <h3>${combo.name}</h3>
+                    <div class="combo-tiers">${tiersHtml}</div>
+                </div>
+                ${combo.description ? `<p class="combo-desc">${combo.description}</p>` : ''}
+                <div class="combo-groups">
+                    ${groups.map(group => {
+                        const products = combo.grouped_products[group] || [];
+                        return `
+                            <div class="combo-group">
+                                <div class="group-label">${groups.length > 1 ? `组 ${group + 1}` : '组合商品'}</div>
+                                <div class="combo-products">
+                                    ${products.map(prod => `
+                                        <div class="combo-product-item ${prod.stock <= 0 ? 'out-of-stock' : ''}">
+                                            <img src="${prod.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                                                 alt="${prod.name}">
+                                            <div class="combo-product-info">
+                                                <p class="combo-product-name">${prod.name}</p>
+                                                <p class="combo-product-price">¥${prod.price.toFixed(2)}</p>
+                                                <p class="combo-product-stock ${prod.stock <= 10 ? 'low' : ''}">
+                                                    库存: ${prod.stock} 件
+                                                </p>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        `;
+                    }).join('')}
+                </div>
+                <div class="combo-actions">
+                    <button class="btn btn-primary btn-large" onclick="addComboToCart(${combo.id})">
+                        🛒 一键加入购物车
+                    </button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function addComboToCart(discountId) {
+    try {
+        const response = await fetch('/api/cart/add-combo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ discount_id: discountId })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(`已添加 ${data.added_count} 件商品到购物车`, {
+                action: "showPage('cart')",
+                actionText: '去购物车'
+            });
+            await loadCart();
+        } else {
+            showToast(data.error || '添加失败');
+        }
+    } catch (error) {
+        console.error('Add combo error:', error);
+        showToast('添加组合失败');
+    }
+}
+
+async function loadDiscounts() {
+    try {
+        const response = await fetch('/api/discounts');
+        const discounts = await response.json();
+        renderDiscounts(discounts);
+    } catch (error) {
+        console.error('Load discounts error:', error);
+        showToast('加载折扣规则失败');
+    }
+}
+
+function renderDiscounts(discounts) {
+    const container = document.getElementById('discounts-container');
+    
+    if (discounts.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🏷️</div>
+                <p>暂无折扣规则</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const typeLabels = {
+        'same_product': '同商品多件',
+        'cross_product': '跨商品满件',
+        'combo': '组合打折'
+    };
+    
+    container.innerHTML = discounts.map(discount => {
+        const tiersHtml = (discount.tiers || []).sort((a, b) => a.quantity - b.quantity).map(tier => 
+            `<span class="tier-badge">${tier.quantity}件${(tier.discount * 10).toFixed(1)}折</span>`
+        ).join(' ');
+        
+        const productsCount = (discount.products || []).length;
+        
+        return `
+            <div class="discount-card ${discount.is_active ? 'active' : 'inactive'}">
+                <div class="discount-header">
+                    <div>
+                        <h3>${discount.name}</h3>
+                        <span class="discount-type">${typeLabels[discount.type] || discount.type}</span>
+                        <span class="discount-badge ${discount.is_active ? 'badge-active' : 'badge-inactive'}">
+                            ${discount.is_active ? '已启用' : '已禁用'}
+                        </span>
+                    </div>
+                </div>
+                <div class="discount-body">
+                    ${discount.description ? `<p class="discount-desc">${discount.description}</p>` : ''}
+                    <div class="discount-tiers">
+                        <strong>阶梯折扣:</strong> ${tiersHtml || '无'}
+                    </div>
+                    ${discount.threshold_type ? `
+                        <div class="discount-threshold">
+                            <strong>门槛:</strong> ${discount.threshold_type === 'amount' ? `满 ¥${discount.threshold_value}` : `满 ${discount.threshold_value} 件`}
+                        </div>
+                    ` : ''}
+                    <div class="discount-products">
+                        <strong>关联商品:</strong> ${productsCount > 0 ? `${productsCount} 件商品` : '全部商品'}
+                    </div>
+                    ${discount.start_time || discount.end_time ? `
+                        <div class="discount-time">
+                            <strong>时间:</strong> 
+                            ${discount.start_time ? `开始: ${new Date(discount.start_time).toLocaleString('zh-CN')}` : ''}
+                            ${discount.end_time ? ` 结束: ${new Date(discount.end_time).toLocaleString('zh-CN')}` : ''}
+                        </div>
+                    ` : ''}
+                </div>
+                <div class="discount-actions">
+                    <button class="btn btn-secondary" onclick="toggleDiscount(${discount.id}, ${discount.is_active})">
+                        ${discount.is_active ? '禁用' : '启用'}
+                    </button>
+                    <button class="btn btn-secondary" onclick="editDiscount(${discount.id})">编辑</button>
+                    <button class="btn btn-danger" onclick="deleteDiscount(${discount.id})">删除</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function toggleDiscount(id, currentStatus) {
+    try {
+        const response = await fetch(`/api/discounts/${id}/toggle`, {
+            method: 'PUT'
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.is_active ? '已启用折扣' : '已禁用折扣');
+            loadDiscounts();
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        console.error('Toggle discount error:', error);
+        showToast('操作失败');
+    }
+}
+
+async function deleteDiscount(id) {
+    if (!confirm('确定要删除这个折扣规则吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/discounts/${id}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            showToast('折扣规则已删除');
+            loadDiscounts();
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete discount error:', error);
+        showToast('删除失败');
+    }
+}
+
+async function editDiscount(id) {
+    try {
+        const response = await fetch(`/api/discounts/${id}`);
+        const discount = await response.json();
+        
+        if (!response.ok) {
+            showToast(discount.error || '加载失败');
+            return;
+        }
+        
+        editingDiscountId = id;
+        document.getElementById('edit-discount-id').value = id;
+        document.getElementById('discount-title').textContent = '编辑折扣';
+        document.getElementById('discount-name').value = discount.name || '';
+        document.getElementById('discount-type').value = discount.type || 'same_product';
+        document.getElementById('discount-description').value = discount.description || '';
+        document.getElementById('threshold-type').value = discount.threshold_type || '';
+        document.getElementById('threshold-value').value = discount.threshold_value || '';
+        document.getElementById('discount-active').checked = discount.is_active === 1;
+        
+        if (discount.start_time) {
+            document.getElementById('discount-start-time').value = new Date(discount.start_time).toISOString().slice(0, 16);
+        }
+        if (discount.end_time) {
+            document.getElementById('discount-end-time').value = new Date(discount.end_time).toISOString().slice(0, 16);
+        }
+        
+        renderTiers(discount.tiers || []);
+        
+        selectedDiscountProducts = (discount.products || []).map(p => ({
+            product_id: p.product_id,
+            name: p.name,
+            price: p.price,
+            combo_group: p.combo_group
+        }));
+        
+        onDiscountTypeChange();
+        onThresholdTypeChange();
+        renderSelectedProducts();
+        
+        showModal('discount');
+    } catch (error) {
+        console.error('Edit discount error:', error);
+        showToast('加载折扣信息失败');
+    }
+}
+
+function showDiscountModal() {
+    editingDiscountId = null;
+    document.getElementById('edit-discount-id').value = '';
+    document.getElementById('discount-title').textContent = '添加新折扣';
+    document.getElementById('discount-name').value = '';
+    document.getElementById('discount-type').value = 'same_product';
+    document.getElementById('discount-description').value = '';
+    document.getElementById('threshold-type').value = '';
+    document.getElementById('threshold-value').value = '';
+    document.getElementById('discount-active').checked = true;
+    document.getElementById('discount-start-time').value = '';
+    document.getElementById('discount-end-time').value = '';
+    
+    selectedDiscountProducts = [];
+    
+    renderTiers([{ quantity: 2, discount: 0.9 }]);
+    onDiscountTypeChange();
+    onThresholdTypeChange();
+    renderSelectedProducts();
+    
+    showModal('discount');
+}
+
+function renderTiers(tiers) {
+    const container = document.getElementById('tiers-container');
+    
+    if (!tiers || tiers.length === 0) {
+        tiers = [{ quantity: 2, discount: 0.9 }];
+    }
+    
+    container.innerHTML = tiers.map((tier, index) => `
+        <div class="tier-row">
+            <span class="tier-label">达到</span>
+            <input type="number" class="tier-qty" min="1" value="${tier.quantity}" placeholder="件数">
+            <span class="tier-label">件，享受</span>
+            <input type="number" class="tier-discount" min="0.01" max="1" step="0.01" value="${tier.discount}" placeholder="折扣率">
+            <span class="tier-label">折</span>
+            ${tiers.length > 1 ? `<button type="button" class="btn btn-danger btn-small" onclick="removeTier(this)">删除</button>` : ''}
+        </div>
+    `).join('');
+}
+
+function addTier() {
+    const container = document.getElementById('tiers-container');
+    const newTier = document.createElement('div');
+    newTier.className = 'tier-row';
+    newTier.innerHTML = `
+        <span class="tier-label">达到</span>
+        <input type="number" class="tier-qty" min="1" value="3" placeholder="件数">
+        <span class="tier-label">件，享受</span>
+        <input type="number" class="tier-discount" min="0.01" max="1" step="0.01" value="0.8" placeholder="折扣率">
+        <span class="tier-label">折</span>
+        <button type="button" class="btn btn-danger btn-small" onclick="removeTier(this)">删除</button>
+    `;
+    container.appendChild(newTier);
+}
+
+function removeTier(btn) {
+    const container = document.getElementById('tiers-container');
+    if (container.children.length > 1) {
+        btn.closest('.tier-row').remove();
+    }
+}
+
+function onDiscountTypeChange() {
+    const type = document.getElementById('discount-type').value;
+    const productsSection = document.getElementById('discount-products-section');
+    
+    if (type === 'same_product' || type === 'cross_product' || type === 'combo') {
+        productsSection.style.display = 'block';
+        loadAllProducts();
+    } else {
+        productsSection.style.display = 'none';
+    }
+}
+
+function onThresholdTypeChange() {
+    const type = document.getElementById('threshold-type').value;
+    const valueGroup = document.getElementById('threshold-value-group');
+    const label = document.getElementById('threshold-label');
+    
+    if (type) {
+        valueGroup.style.display = 'block';
+        label.textContent = type === 'amount' ? '门槛金额 (¥)' : '门槛数量 (件)';
+    } else {
+        valueGroup.style.display = 'none';
+    }
+}
+
+async function loadAllProducts() {
+    try {
+        const response = await fetch('/api/products');
+        allProducts = await response.json();
+        renderProductSelectList(allProducts);
+    } catch (error) {
+        console.error('Load products error:', error);
+    }
+}
+
+function renderProductSelectList(products) {
+    const container = document.getElementById('product-select-list');
+    
+    container.innerHTML = products.map(product => {
+        const isSelected = selectedDiscountProducts.some(p => p.product_id === product.id);
+        return `
+            <div class="product-select-item ${isSelected ? 'selected' : ''}" 
+                 onclick="toggleProductSelection(${product.id}, '${product.name.replace(/'/g, "\\'")}', ${product.price})">
+                <span class="product-check">${isSelected ? '✓' : ''}</span>
+                <span class="product-name">${product.name}</span>
+                <span class="product-price">¥${product.price.toFixed(2)}</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function toggleProductSelection(productId, productName, productPrice) {
+    const index = selectedDiscountProducts.findIndex(p => p.product_id === productId);
+    
+    if (index > -1) {
+        selectedDiscountProducts.splice(index, 1);
+    } else {
+        selectedDiscountProducts.push({
+            product_id: productId,
+            name: productName,
+            price: productPrice,
+            combo_group: 0
+        });
+    }
+    
+    renderProductSelectList(allProducts);
+    renderSelectedProducts();
+}
+
+function renderSelectedProducts() {
+    const container = document.getElementById('selected-products');
+    
+    if (selectedDiscountProducts.length === 0) {
+        container.innerHTML = '<p class="no-selection">已选择 0 件商品（不选择则应用于全部商品）</p>';
+        return;
+    }
+    
+    const type = document.getElementById('discount-type').value;
+    
+    container.innerHTML = `
+        <div class="selected-header">已选择 ${selectedDiscountProducts.length} 件商品:</div>
+        ${selectedDiscountProducts.map((prod, index) => `
+            <div class="selected-product-item">
+                <span class="selected-product-name">${prod.name}</span>
+                <span class="selected-product-price">¥${prod.price.toFixed(2)}</span>
+                ${type === 'combo' ? `
+                    <select class="combo-group-select" onchange="updateComboGroup(${index}, this.value)">
+                        <option value="0" ${prod.combo_group === 0 ? 'selected' : ''}>组 1</option>
+                        <option value="1" ${prod.combo_group === 1 ? 'selected' : ''}>组 2</option>
+                        <option value="2" ${prod.combo_group === 2 ? 'selected' : ''}>组 3</option>
+                    </select>
+                ` : ''}
+                <button type="button" class="btn btn-danger btn-small" onclick="removeSelectedProduct(${prod.product_id})">×</button>
+            </div>
+        `).join('')}
+    `;
+}
+
+function updateComboGroup(index, group) {
+    if (selectedDiscountProducts[index]) {
+        selectedDiscountProducts[index].combo_group = parseInt(group);
+    }
+}
+
+function removeSelectedProduct(productId) {
+    selectedDiscountProducts = selectedDiscountProducts.filter(p => p.product_id !== productId);
+    renderProductSelectList(allProducts);
+    renderSelectedProducts();
+}
+
+function filterProducts() {
+    const searchTerm = document.getElementById('product-search').value.toLowerCase();
+    const filtered = allProducts.filter(p => 
+        p.name.toLowerCase().includes(searchTerm)
+    );
+    renderProductSelectList(filtered);
+}
+
+async function handleSaveDiscount(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-discount-id').value;
+    const name = document.getElementById('discount-name').value.trim();
+    const type = document.getElementById('discount-type').value;
+    const description = document.getElementById('discount-description').value.trim();
+    const thresholdType = document.getElementById('threshold-type').value;
+    const thresholdValue = parseFloat(document.getElementById('threshold-value').value) || null;
+    const isActive = document.getElementById('discount-active').checked;
+    const startTime = document.getElementById('discount-start-time').value || null;
+    const endTime = document.getElementById('discount-end-time').value || null;
+    
+    if (!name) {
+        showError('discount-error', '请输入折扣名称');
+        return;
+    }
+    
+    const tierRows = document.querySelectorAll('.tier-row');
+    const tiers = [];
+    for (const row of tierRows) {
+        const qty = parseInt(row.querySelector('.tier-qty').value);
+        const discount = parseFloat(row.querySelector('.tier-discount').value);
+        
+        if (qty && discount) {
+            tiers.push({ quantity: qty, discount: discount });
+        }
+    }
+    
+    if (tiers.length === 0) {
+        showError('discount-error', '请至少配置一个阶梯折扣');
+        return;
+    }
+    
+    const discountData = {
+        name,
+        type,
+        description,
+        tiers,
+        threshold_type: thresholdType || null,
+        threshold_value: thresholdValue,
+        is_active: isActive,
+        start_time: startTime ? new Date(startTime).toISOString() : null,
+        end_time: endTime ? new Date(endTime).toISOString() : null,
+        products: selectedDiscountProducts.length > 0 ? selectedDiscountProducts : []
+    };
+    
+    try {
+        const url = editId ? `/api/discounts/${editId}` : '/api/discounts';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(discountData)
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('discount');
+            showToast(editId ? '折扣规则已更新' : '折扣规则已创建');
+            loadDiscounts();
+        } else {
+            showError('discount-error', data.error || '保存失败');
+        }
+    } catch (error) {
+        console.error('Save discount error:', error);
+        showError('discount-error', '保存失败，请重试');
+    }
+}
+
+async function loadCartDiscounts() {
+    try {
+        const response = await fetch('/api/cart/discounts');
+        return await response.json();
+    } catch (error) {
+        console.error('Load cart discounts error:', error);
+        return null;
+    }
+}
+
+function renderOrders(orders) {
+    const container = document.getElementById('orders-container');
+    
+    if (orders.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无订单</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = orders.map(order => `
+        <div class="order-card">
+            <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                 alt="${order.product_name}" class="order-image">
+            <div class="order-info">
+                <h4>${order.product_name}</h4>
+                <p>订单号: #${order.id}</p>
+                <p>数量: ${order.quantity} 件</p>
+                <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${order.discount_amount > 0 ? `
+                    <p class="discount-info">
+                        原价: ¥${(order.original_price || order.total_price).toFixed(2)}
+                        <span class="discount-amount">优惠: -¥${order.discount_amount.toFixed(2)}</span>
+                    </p>
+                ` : ''}
+            </div>
+            <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
+            <span class="order-total">
+                ${order.discount_amount > 0 ? `
+                    <span class="original-price-striked">¥${(order.original_price || order.total_price).toFixed(2)}</span>
+                    <span class="discounted-price">¥${order.total_price.toFixed(2)}</span>
+                ` : `
+                    ¥${order.total_price.toFixed(2)}
+                `}
+            </span>
+            ${order.status === 'unpaid' ? `
+                <div class="order-actions">
+                    <button class="btn btn-primary" onclick="payOrderFromList(${order.id}, ${order.product_id}, '${order.product_name.replace(/'/g, "\\'")}', ${order.product_price}, ${order.quantity}, ${order.total_price})">去付款</button>
+                </div>
+            ` : ''}
+        </div>
+    `).join('');
+}
+
+function renderCart() {
+    const instockContainer = document.getElementById('instock-items');
+    const outstockContainer = document.getElementById('outstock-items');
+    const cartEmpty = document.getElementById('cart-empty');
+    const cartFooter = document.getElementById('cart-footer');
+
+    const instockCount = cartData.inStock ? cartData.inStock.length : 0;
+    const outstockCount = cartData.outOfStock ? cartData.outOfStock.length : 0;
+
+    document.getElementById('instock-count').textContent = instockCount;
+    document.getElementById('outstock-count').textContent = outstockCount;
+
+    if (instockCount === 0 && outstockCount === 0) {
+        cartEmpty.style.display = 'block';
+        cartFooter.style.display = 'none';
+        instockContainer.innerHTML = '';
+        outstockContainer.innerHTML = '';
+        return;
+    }
+
+    cartEmpty.style.display = 'none';
+    cartFooter.style.display = 'flex';
+
+    if (instockCount > 0) {
+        instockContainer.innerHTML = cartData.inStock.map(item => `
+            <div class="cart-item" data-id="${item.id}" data-type="instock">
+                <label class="checkbox-label cart-item-checkbox">
+                    <input type="checkbox" class="cart-item-select" data-id="${item.id}" onchange="toggleCartItemSelection(${item.id}, 'instock')" ${selectedInStockItems.has(item.id) ? 'checked' : ''}>
+                </label>
+                <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${item.name}" class="cart-item-image">
+                <div class="cart-item-info">
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
+                    <div class="cart-item-quantity">
+                        <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity - 1}, ${item.stock})">-</button>
+                        <input type="number" class="qty-input" value="${item.quantity}" min="1" max="${item.stock}" 
+                               onchange="updateCartQuantity(${item.id}, parseInt(this.value), ${item.stock})">
+                        <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity + 1}, ${item.stock})">+</button>
+                    </div>
+                </div>
+                <div class="cart-item-actions">
+                    <p class="cart-item-subtotal">¥${(item.price * item.quantity).toFixed(2)}</p>
+                    <button class="btn btn-danger btn-small" onclick="removeFromCart(${item.id}, 'instock')">删除</button>
+                </div>
+            </div>
+        `).join('');
+    } else {
+        instockContainer.innerHTML = '<p class="empty-cart-notice">暂无有货商品</p>';
+    }
+
+    if (outstockCount > 0) {
+        outstockContainer.innerHTML = cartData.outOfStock.map(item => `
+            <div class="cart-item out-of-stock" data-id="${item.id}" data-type="outstock">
+                <label class="checkbox-label cart-item-checkbox">
+                    <input type="checkbox" class="cart-item-select" data-id="${item.id}" onchange="toggleCartItemSelection(${item.id}, 'outstock')" ${selectedOutOfStockItems.has(item.id) ? 'checked' : ''}>
+                </label>
+                <div class="out-of-stock-badge">无货</div>
+                <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${item.name}" class="cart-item-image">
+                <div class="cart-item-info">
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
+                    <p class="out-of-stock-text">商品已无货，请删除或等待补货</p>
+                </div>
+                <div class="cart-item-actions">
+                    <button class="btn btn-danger btn-small" onclick="removeFromCart(${item.id}, 'outstock')">删除</button>
+                </div>
+            </div>
+        `).join('');
+    } else {
+        outstockContainer.innerHTML = '<p class="empty-cart-notice">暂无无货商品</p>';
+    }
+
+    updateCartSelectionSummary();
+}
+
+async function updateCartSelectionSummary() {
+    const inStockItems = cartData.inStock || [];
+    const outOfStockItems = cartData.outOfStock || [];
+    
+    let totalCount = 0;
+    let totalPrice = 0;
+    
+    if (currentCartTab === 'inStock') {
+        inStockItems.forEach(item => {
+            if (selectedInStockItems.has(item.id)) {
+                totalCount += item.quantity;
+                totalPrice += item.price * item.quantity;
+            }
+        });
+    } else {
+        outOfStockItems.forEach(item => {
+            if (selectedOutOfStockItems.has(item.id)) {
+                totalCount += item.quantity;
+            }
+        });
+    }
+
+    document.getElementById('selected-count').textContent = totalCount;
+    
+    let discountInfo = null;
+    if (currentCartTab === 'inStock' && selectedInStockItems.size > 0) {
+        discountInfo = await loadCartDiscounts();
+    }
+
+    if (discountInfo && discountInfo.discount_total > 0) {
+        document.getElementById('cart-total-price').innerHTML = `
+            <span class="original-price-striked">¥${discountInfo.original_total.toFixed(2)}</span>
+            <span class="discount-badge">-¥${discountInfo.discount_total.toFixed(2)}</span>
+            <span class="discounted-price">¥${discountInfo.final_total.toFixed(2)}</span>
+        `;
+    } else {
+        document.getElementById('cart-total-price').textContent = currentCartTab === 'inStock' ? totalPrice.toFixed(2) : '-';
+    }
+
+    const selectAllCheckbox = document.getElementById('select-all-cart');
+    const checkoutBtn = document.getElementById('cart-checkout-btn');
+    
+    if (currentCartTab === 'inStock') {
+        const allInStockSelected = inStockItems.length > 0 && inStockItems.every(item => selectedInStockItems.has(item.id));
+        selectAllCheckbox.checked = allInStockSelected;
+        selectAllCheckbox.disabled = false;
+        
+        if (selectedInStockItems.size > 0) {
+            checkoutBtn.disabled = false;
+            checkoutBtn.style.opacity = '1';
+        } else {
+            checkoutBtn.disabled = true;
+            checkoutBtn.style.opacity = '0.5';
+        }
+    } else {
+        const allOutOfStockSelected = outOfStockItems.length > 0 && outOfStockItems.every(item => selectedOutOfStockItems.has(item.id));
+        selectAllCheckbox.checked = allOutOfStockSelected;
+        selectAllCheckbox.disabled = false;
+        
+        checkoutBtn.disabled = true;
+        checkoutBtn.style.opacity = '0.5';
     }
 }
