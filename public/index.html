@@ -29,6 +29,7 @@
                     </span>
                     <button class="nav-btn" onclick="showModal('recharge')">充值</button>
                     <button class="nav-btn" onclick="showPage('orders')">我的订单</button>
+                    <button class="nav-btn" onclick="showPage('cashback')">返现记录</button>
                     <button class="nav-btn" id="admin-btn" style="display: none;" onclick="showPage('admin')">后台管理</button>
                     <button class="nav-btn logout-btn" onclick="logout()">退出</button>
                 </div>
@@ -48,6 +49,12 @@
         <div id="orders-page" class="page" style="display: none;">
             <h2 class="page-title">我的订单</h2>
             <div id="orders-container"></div>
+        </div>
+
+        <div id="cashback-page" class="page" style="display: none;">
+            <h2 class="page-title">返现记录</h2>
+            <div class="cashback-stats" id="cashback-stats"></div>
+            <div id="cashback-records-container"></div>
         </div>
 
         <div id="cart-page" class="page" style="display: none;">
@@ -85,11 +92,23 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <h2 class="page-title">后台管理</h2>
+            <div class="admin-tabs">
+                <button class="tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="tab-btn" onclick="switchAdminTab('cashback-rules')">返现规则</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            <div id="admin-products-section" class="admin-section">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            <div id="admin-cashback-section" class="admin-section" style="display: none;">
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-cashback-rule')">新建返现规则</button>
+                </div>
+                <div id="cashback-rules-container"></div>
+            </div>
         </div>
     </div>
 
@@ -303,6 +322,70 @@
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="add-cashback-rule-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('add-cashback-rule')">&times;</span>
+            <h3 id="cashback-rule-title">新建返现规则</h3>
+            <form id="cashback-rule-form" class="form">
+                <input type="hidden" id="edit-cashback-rule-id">
+                <div class="form-group">
+                    <label>规则名称 *</label>
+                    <input type="text" id="cashback-rule-name" required placeholder="例如：新用户首单返现">
+                </div>
+                <div class="form-group">
+                    <label>规则类型 *</label>
+                    <select id="cashback-rule-type" onchange="handleRuleTypeChange()" required>
+                        <option value="">请选择规则类型</option>
+                        <option value="percentage">按订单金额比例</option>
+                        <option value="fixed">固定金额返现</option>
+                        <option value="product">指定商品返现</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>规则描述</label>
+                    <textarea id="cashback-rule-desc" rows="2" placeholder="描述此返现规则"></textarea>
+                </div>
+                <div class="form-row">
+                    <div class="form-group" id="cashback-min-amount-group">
+                        <label>最低订单金额 (¥)</label>
+                        <input type="number" id="cashback-min-amount" min="0" step="0.01" placeholder="不限制填 0">
+                    </div>
+                    <div class="form-group" id="cashback-max-amount-group">
+                        <label>最高订单金额 (¥)</label>
+                        <input type="number" id="cashback-max-amount" min="0" step="0.01" placeholder="不限制可留空">
+                    </div>
+                </div>
+                <div class="form-group" id="cashback-value-group">
+                    <label id="cashback-value-label">返现值 *</label>
+                    <input type="number" id="cashback-value" min="0" step="0.01" placeholder="请输入返现值">
+                    <span class="help-text" id="cashback-value-help"></span>
+                </div>
+                <div class="form-group" id="cashback-product-group" style="display: none;">
+                    <label>选择商品 *</label>
+                    <div id="cashback-product-list" class="product-select-list"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group" id="cashback-priority-group">
+                        <label>优先级 (数字越大优先级越高)</label>
+                        <input type="number" id="cashback-priority" min="0" step="1" value="0">
+                    </div>
+                    <div class="form-group">
+                        <label>状态</label>
+                        <label class="checkbox-label" style="margin-top: 8px;">
+                            <input type="checkbox" id="cashback-is-active" checked>
+                            启用规则
+                        </label>
+                    </div>
+                </div>
+                <div id="cashback-rule-error" class="error-msg" style="display: none;"></div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-secondary" onclick="hideModal('add-cashback-rule')">取消</button>
+                    <button type="submit" class="btn btn-primary">保存规则</button>
+                </div>
             </form>
         </div>
     </div>
