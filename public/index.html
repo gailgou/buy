@@ -15,6 +15,7 @@
             </div>
             <div class="nav-links">
                 <button class="nav-btn" onclick="showPage('shop')">商品列表</button>
+                <button class="nav-btn" onclick="showPage('combo-zone')">组合专区</button>
                 <button class="nav-btn cart-btn" onclick="showPage('cart')">
                     购物车 <span id="cart-count" class="cart-badge">0</span>
                 </button>
@@ -84,12 +85,32 @@
             </div>
         </div>
 
+        <div id="combo-zone-page" class="page" style="display: none;">
+            <h2 class="page-title">组合专区 - 精选组合优惠</h2>
+            <div id="combo-zone-container"></div>
+        </div>
+
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="admin-tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('discounts')">折扣管理</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            
+            <div id="admin-products-section" class="admin-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            
+            <div id="admin-discounts-section" class="admin-section" style="display: none;">
+                <h2 class="page-title">折扣管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showDiscountModal()">添加新折扣</button>
+                </div>
+                <div id="discounts-container"></div>
+            </div>
         </div>
     </div>
 
@@ -303,6 +324,98 @@
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="discount-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-large">
+            <span class="close-modal" onclick="hideModal('discount')">&times;</span>
+            <h3 id="discount-title">添加新折扣</h3>
+            <form id="discount-form" class="form">
+                <input type="hidden" id="edit-discount-id">
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>折扣名称 *</label>
+                        <input type="text" id="discount-name" required placeholder="例如：买2件9折">
+                    </div>
+                    <div class="form-group">
+                        <label>折扣类型 *</label>
+                        <select id="discount-type" required onchange="onDiscountTypeChange()">
+                            <option value="same_product">同商品多件打折</option>
+                            <option value="cross_product">跨商品满件打折</option>
+                            <option value="combo">指定商品组合打折</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label>折扣描述</label>
+                    <textarea id="discount-description" rows="2" placeholder="简单描述这个折扣活动"></textarea>
+                </div>
+                
+                <div class="form-group">
+                    <label>阶梯折扣配置 *</label>
+                    <div id="tiers-container" class="tiers-container">
+                        <div class="tier-row">
+                            <span class="tier-label">达到</span>
+                            <input type="number" class="tier-qty" min="1" value="2" placeholder="件数">
+                            <span class="tier-label">件，享受</span>
+                            <input type="number" class="tier-discount" min="0.01" max="1" step="0.01" value="0.9" placeholder="折扣率">
+                            <span class="tier-label">折</span>
+                            <button type="button" class="btn btn-danger btn-small" onclick="removeTier(this)">删除</button>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-small" onclick="addTier()">+ 添加阶梯</button>
+                </div>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>门槛类型</label>
+                        <select id="threshold-type" onchange="onThresholdTypeChange()">
+                            <option value="">无门槛</option>
+                            <option value="quantity">数量门槛</option>
+                            <option value="amount">金额门槛</option>
+                        </select>
+                    </div>
+                    <div class="form-group" id="threshold-value-group" style="display: none;">
+                        <label id="threshold-label">门槛值</label>
+                        <input type="number" id="threshold-value" min="0" step="0.01" placeholder="请输入门槛值">
+                    </div>
+                </div>
+                
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>活动开始时间</label>
+                        <input type="datetime-local" id="discount-start-time">
+                    </div>
+                    <div class="form-group">
+                        <label>活动结束时间</label>
+                        <input type="datetime-local" id="discount-end-time">
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="discount-active" checked>
+                        立即启用
+                    </label>
+                </div>
+                
+                <div class="form-group" id="discount-products-section" style="display: none;">
+                    <label>选择商品 (可多选)</label>
+                    <div class="product-select-container">
+                        <div class="product-select-header">
+                            <input type="text" id="product-search" placeholder="搜索商品..." onkeyup="filterProducts()">
+                        </div>
+                        <div id="product-select-list" class="product-select-list"></div>
+                        <div id="selected-products" class="selected-products"></div>
+                    </div>
+                </div>
+                
+                <div id="discount-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存折扣</button>
             </form>
         </div>
     </div>
