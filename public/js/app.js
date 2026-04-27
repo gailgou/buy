@@ -6,6 +6,11 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentShopTab = 'all';
+let currentAdminTab = 'products';
+let viewStartTime = null;
+let viewTimer = null;
+let preferenceReported = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -19,6 +24,7 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('add-category-form').addEventListener('submit', handleAddCategory);
 }
 
 async function checkAuth() {
@@ -63,10 +69,14 @@ function showPage(page) {
     
     if (page === 'shop') {
         loadProducts();
+        if (currentShopTab === 'recommended') {
+            loadRecommendedProducts();
+        }
     } else if (page === 'orders') {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        loadCategories();
     }
 }
 
@@ -77,6 +87,10 @@ function showModal(modal) {
 function hideModal(modal) {
     document.getElementById(`${modal}-modal`).style.display = 'none';
     clearErrors();
+    
+    if (modal === 'product') {
+        stopViewTimer();
+    }
 }
 
 function clearErrors() {
@@ -310,6 +324,15 @@ async function viewProduct(productId) {
         document.getElementById('purchase-quantity').value = 1;
         document.getElementById('purchase-quantity').max = product.stock;
         
+        const categoryEl = document.getElementById('detail-category');
+        const categoryTagEl = document.getElementById('detail-category-tag');
+        if (product.category_name) {
+            categoryTagEl.textContent = product.category_name;
+            categoryEl.style.display = 'block';
+        } else {
+            categoryEl.style.display = 'none';
+        }
+        
         updateTotalPrice();
         
         const purchaseSection = document.getElementById('purchase-section');
@@ -324,6 +347,12 @@ async function viewProduct(productId) {
         }
         
         showModal('product');
+        
+        if (currentUser && product.category_id) {
+            startViewTimer();
+        } else {
+            document.getElementById('view-timer-notice').style.display = 'none';
+        }
     } catch (error) {
         showToast('加载商品详情失败');
     }
@@ -558,6 +587,8 @@ function editProduct(productId) {
             document.getElementById('product-price').value = product.price;
             document.getElementById('product-description').value = product.description || '';
             document.getElementById('add-product-title').textContent = '编辑商品';
+            
+            loadCategoriesForSelect(product.category_id);
             showModal('add-product');
         })
         .catch(() => showToast('加载商品信息失败'));
@@ -572,6 +603,7 @@ function clearProductForm() {
     document.getElementById('product-description').value = '';
     document.getElementById('add-product-title').textContent = '上架新商品';
     clearPreview();
+    loadCategoriesForSelect();
 }
 
 async function handleAddProduct(e) {
@@ -584,6 +616,11 @@ async function handleAddProduct(e) {
     formData.append('stock', document.getElementById('product-stock').value || 0);
     formData.append('price', document.getElementById('product-price').value);
     formData.append('description', document.getElementById('product-description').value || '');
+    
+    const categoryId = document.getElementById('product-category').value;
+    if (categoryId) {
+        formData.append('category_id', categoryId);
+    }
     
     const imageFile = document.getElementById('product-image-file').files[0];
     const imageUrl = document.getElementById('product-image-url').value;
@@ -611,6 +648,7 @@ async function handleAddProduct(e) {
             clearProductForm();
             loadAdminProducts();
             loadProducts();
+            loadCategories();
             showToast(editId ? '商品更新成功！' : '商品上架成功！');
         } else {
             showError('product-error', data.error);
@@ -1145,17 +1183,333 @@ async function quickAddToCart(productId) {
     }
 }
 
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
+function switchAdminTab(tab) {
+    currentAdminTab = tab;
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-categories-section').style.display = tab === 'categories' ? 'block' : 'none';
     
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
-    } else if (page === 'cart') {
-        loadCart();
+    if (tab === 'categories') {
+        loadCategories();
+    }
+}
+
+function switchShopTab(tab) {
+    currentShopTab = tab;
+    document.querySelectorAll('.shop-tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+
+    document.getElementById('products-grid').style.display = tab === 'all' ? 'grid' : 'none';
+    document.getElementById('recommended-grid').style.display = tab === 'recommended' ? 'grid' : 'none';
+    
+    const loginNotice = document.getElementById('login-required-notice');
+    
+    if (tab === 'recommended') {
+        if (currentUser) {
+            loginNotice.style.display = 'none';
+            loadRecommendedProducts();
+        } else {
+            loginNotice.style.display = 'block';
+            document.getElementById('recommended-grid').innerHTML = '';
+        }
+    } else {
+        loginNotice.style.display = 'none';
+    }
+}
+
+async function loadCategories() {
+    try {
+        const response = await fetch('/api/categories');
+        if (response.ok) {
+            const categories = await response.json();
+            renderCategories(categories);
+            loadCategoriesForSelect();
+        }
+    } catch (error) {
+        console.error('Load categories error:', error);
+    }
+}
+
+async function loadCategoriesForSelect(selectedId = null) {
+    try {
+        const response = await fetch('/api/categories');
+        if (response.ok) {
+            const categories = await response.json();
+            const selectEl = document.getElementById('product-category');
+            selectEl.innerHTML = '<option value="">请选择分类（可选）</option>';
+            categories.forEach(cat => {
+                const option = document.createElement('option');
+                option.value = cat.id;
+                option.textContent = cat.name;
+                if (selectedId && cat.id === selectedId) {
+                    option.selected = true;
+                }
+                selectEl.appendChild(option);
+            });
+        }
+    } catch (error) {
+        console.error('Load categories for select error:', error);
+    }
+}
+
+function renderCategories(categories) {
+    const container = document.getElementById('categories-list');
+    
+    if (categories.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📁</div>
+                <p>暂无分类</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = categories.map(category => `
+        <div class="category-card">
+            <div class="category-info">
+                <h4>${category.name}</h4>
+                <p>${category.description || '暂无描述'}</p>
+            </div>
+            <div class="category-meta">
+                <span class="category-count">${category.product_count || 0} 件商品</span>
+                <div class="category-actions">
+                    <button class="btn btn-secondary btn-small" onclick="editCategory(${category.id})">编辑</button>
+                    <button class="btn btn-danger btn-small" onclick="deleteCategory(${category.id})">删除</button>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function editCategory(categoryId) {
+    fetch(`/api/categories/${categoryId}`)
+        .then(response => response.json())
+        .then(category => {
+            document.getElementById('edit-category-id').value = category.id;
+            document.getElementById('category-name').value = category.name;
+            document.getElementById('category-sort-order').value = category.sort_order || 0;
+            document.getElementById('category-description').value = category.description || '';
+            document.getElementById('add-category-title').textContent = '编辑分类';
+            showModal('add-category');
+        })
+        .catch(() => showToast('加载分类信息失败'));
+}
+
+async function deleteCategory(categoryId) {
+    if (!confirm('确定要删除这个分类吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/categories/${categoryId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadCategories();
+            showToast('分类已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+function clearCategoryForm() {
+    document.getElementById('edit-category-id').value = '';
+    document.getElementById('category-name').value = '';
+    document.getElementById('category-sort-order').value = '0';
+    document.getElementById('category-description').value = '';
+    document.getElementById('add-category-title').textContent = '添加分类';
+}
+
+async function handleAddCategory(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-category-id').value;
+    const name = document.getElementById('category-name').value;
+    const sortOrder = document.getElementById('category-sort-order').value;
+    const description = document.getElementById('category-description').value;
+    
+    if (!name || name.trim() === '') {
+        showError('category-error', '分类名称不能为空');
+        return;
+    }
+
+    try {
+        let response;
+        const url = editId ? `/api/categories/${editId}` : '/api/categories';
+        const method = editId ? 'PUT' : 'POST';
+        
+        response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                name: name.trim(),
+                sort_order: parseInt(sortOrder) || 0,
+                description: description || ''
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-category');
+            clearCategoryForm();
+            loadCategories();
+            showToast(editId ? '分类更新成功！' : '分类添加成功！');
+        } else {
+            showError('category-error', data.error);
+        }
+    } catch (error) {
+        showError('category-error', '操作失败，请重试');
+    }
+}
+
+function startViewTimer() {
+    if (viewTimer) {
+        clearInterval(viewTimer);
+    }
+    viewStartTime = Date.now();
+    preferenceReported = false;
+    
+    document.getElementById('view-duration').textContent = '0';
+    document.getElementById('view-timer-notice').style.display = 'block';
+    
+    viewTimer = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - viewStartTime) / 1000);
+        document.getElementById('view-duration').textContent = elapsed;
+        
+        if (elapsed >= 30 && !preferenceReported) {
+            recordPreference(elapsed);
+        }
+    }, 1000);
+}
+
+function stopViewTimer() {
+    if (viewTimer) {
+        clearInterval(viewTimer);
+        viewTimer = null;
+    }
+    
+    if (viewStartTime && !preferenceReported) {
+        const elapsed = Math.floor((Date.now() - viewStartTime) / 1000);
+        if (elapsed >= 30) {
+            recordPreference(elapsed);
+        }
+    }
+    
+    viewStartTime = null;
+    document.getElementById('view-timer-notice').style.display = 'none';
+}
+
+async function recordPreference(duration) {
+    if (!currentProduct || !currentUser || preferenceReported) return;
+    
+    preferenceReported = true;
+    
+    try {
+        const response = await fetch('/api/preferences/record', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: currentProduct.id,
+                duration: duration
+            })
+        });
+        
+        const data = await response.json();
+        if (data.recorded) {
+            showToast(`已记录您对"${data.category_name || '该分类'}"的兴趣偏好`);
+        }
+    } catch (error) {
+        console.error('Record preference error:', error);
+    }
+}
+
+async function loadRecommendedProducts() {
+    if (!currentUser) return;
+    
+    try {
+        const response = await fetch('/api/recommendations');
+        if (response.ok) {
+            const data = await response.json();
+            renderRecommendedProducts(data.products);
+        }
+    } catch (error) {
+        console.error('Load recommendations error:', error);
+        showToast('获取推荐商品失败');
+    }
+}
+
+function renderRecommendedProducts(products) {
+    const container = document.getElementById('recommended-grid');
+    
+    if (products.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎯</div>
+                <p>暂无推荐商品</p>
+                <p style="font-size: 14px; margin-top: 10px;">浏览更多商品以获取个性化推荐</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = products.map(product => `
+        <div class="product-card" onclick="event.stopPropagation(); viewProduct(${product.id})">
+            <button class="dislike-btn recommendation-only" onclick="event.stopPropagation(); markDislike(${product.id}, ${product.category_id})" title="不感兴趣">✕</button>
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${product.name}" class="product-image">
+            <div class="product-content">
+                <h4 class="product-name">${product.name}</h4>
+                ${product.category_name ? `<span class="category-tag" style="font-size: 12px; margin-bottom: 8px; display: inline-block;">${product.category_name}</span>` : ''}
+                <p class="product-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
+                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                </p>
+                <div class="product-actions">
+                    <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                    <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function markDislike(productId, categoryId) {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+    
+    if (!confirm('确定要标记该类商品为不感兴趣吗？24小时内将不再推荐此类商品。')) {
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/dislikes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_id: productId,
+                category_id: categoryId
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            showToast(data.message);
+            loadRecommendedProducts();
+        } else {
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
     }
 }
