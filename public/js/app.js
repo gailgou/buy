@@ -1011,13 +1011,12 @@ async function checkoutCart() {
         return;
     }
 
-    const itemIds = [];
+    const itemIds = selectedInStock.map(item => item.id);
+    const discountInfo = await loadCartDiscounts(itemIds);
     const details = [];
-    const discountInfo = await loadCartDiscounts();
 
     selectedInStock.forEach(item => {
         const itemTotal = item.price * item.quantity;
-        itemIds.push(item.id);
         
         const discountItem = discountInfo ? discountInfo.items?.find(i => i.id === item.id) : null;
         const finalPrice = discountItem ? discountItem.final_price : item.price;
@@ -1742,9 +1741,13 @@ async function handleSaveDiscount(e) {
     }
 }
 
-async function loadCartDiscounts() {
+async function loadCartDiscounts(itemIds) {
     try {
-        const response = await fetch('/api/cart/discounts');
+        let url = '/api/cart/discounts';
+        if (itemIds && itemIds.length > 0) {
+            url += '?item_ids=' + itemIds.join(',');
+        }
+        const response = await fetch(url);
         return await response.json();
     } catch (error) {
         console.error('Load cart discounts error:', error);

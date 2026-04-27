@@ -1204,6 +1204,7 @@ async function calculateCrossProductDiscounts(cartItems, results, now) {
         
         if (applicableItems.length === 0) continue;
         
+        const distinctProductCount = applicableItems.length;
         const totalQuantity = applicableItems.reduce((sum, item) => sum + item.quantity, 0);
         const totalAmount = applicableItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
         
@@ -1211,7 +1212,7 @@ async function calculateCrossProductDiscounts(cartItems, results, now) {
             if (discount.threshold_type === 'amount' && totalAmount < discount.threshold_value) {
                 continue;
             }
-            if (discount.threshold_type === 'quantity' && totalQuantity < discount.threshold_value) {
+            if (discount.threshold_type === 'quantity' && distinctProductCount < discount.threshold_value) {
                 continue;
             }
         }
@@ -1223,7 +1224,7 @@ async function calculateCrossProductDiscounts(cartItems, results, now) {
         
         let applicableTier = null;
         for (const tier of tiers) {
-            if (totalQuantity >= tier.quantity) {
+            if (distinctProductCount >= tier.quantity) {
                 applicableTier = tier;
                 break;
             }
@@ -1257,6 +1258,7 @@ async function calculateCrossProductDiscounts(cartItems, results, now) {
             discount_id: discount.id,
             discount_name: discount.name,
             type: discount.type,
+            distinct_product_count: distinctProductCount,
             total_quantity: totalQuantity,
             total_amount: totalAmount,
             tier: applicableTier,
@@ -1395,24 +1397,45 @@ function allQuerySync(sql, params = []) {
 
 app.get('/api/cart/discounts', async (req, res) => {
     try {
+        const itemIds = req.query.item_ids ? req.query.item_ids.split(',').map(Number) : null;
         let cartItems;
         
         if (req.session && req.session.userId) {
-            cartItems = await allQuery(`
-                SELECT c.*, p.name, p.image, p.price, p.stock
-                FROM cart c
-                JOIN products p ON c.product_id = p.id
-                WHERE c.user_id = ?
-                ORDER BY c.created_at DESC
-            `, [req.session.userId]);
+            if (itemIds && itemIds.length > 0) {
+                cartItems = await allQuery(`
+                    SELECT c.*, p.name, p.image, p.price, p.stock
+                    FROM cart c
+                    JOIN products p ON c.product_id = p.id
+                    WHERE c.user_id = ? AND c.id IN (${itemIds.map(() => '?').join(',')})
+                    ORDER BY c.created_at DESC
+                `, [req.session.userId, ...itemIds]);
+            } else {
+                cartItems = await allQuery(`
+                    SELECT c.*, p.name, p.image, p.price, p.stock
+                    FROM cart c
+                    JOIN products p ON c.product_id = p.id
+                    WHERE c.user_id = ?
+                    ORDER BY c.created_at DESC
+                `, [req.session.userId]);
+            }
         } else if (req.session && req.session.sessionId) {
-            cartItems = await allQuery(`
-                SELECT c.*, p.name, p.image, p.price, p.stock
-                FROM cart c
-                JOIN products p ON c.product_id = p.id
-                WHERE c.session_id = ?
-                ORDER BY c.created_at DESC
-            `, [req.session.sessionId]);
+            if (itemIds && itemIds.length > 0) {
+                cartItems = await allQuery(`
+                    SELECT c.*, p.name, p.image, p.price, p.stock
+                    FROM cart c
+                    JOIN products p ON c.product_id = p.id
+                    WHERE c.session_id = ? AND c.id IN (${itemIds.map(() => '?').join(',')})
+                    ORDER BY c.created_at DESC
+                `, [req.session.sessionId, ...itemIds]);
+            } else {
+                cartItems = await allQuery(`
+                    SELECT c.*, p.name, p.image, p.price, p.stock
+                    FROM cart c
+                    JOIN products p ON c.product_id = p.id
+                    WHERE c.session_id = ?
+                    ORDER BY c.created_at DESC
+                `, [req.session.sessionId]);
+            }
         } else {
             cartItems = [];
         }
