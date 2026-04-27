@@ -341,12 +341,39 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             });
         }
 
+        const cashbackInfo = await calculateCashback(order.product_id, order.total_price);
+
         await runQuery('BEGIN TRANSACTION');
 
         try {
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [order.total_price, req.session.userId]);
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [order.quantity, order.product_id]);
-            await runQuery('UPDATE orders SET status = ? WHERE id = ?', ['paid', orderId]);
+            await runQuery(`
+                UPDATE orders 
+                SET status = ?, cashback_amount = ?, cashback_rule_id = ?, cashback_status = ? 
+                WHERE id = ?
+            `, [
+                'paid',
+                cashbackInfo.amount,
+                cashbackInfo.ruleId,
+                cashbackInfo.amount > 0 ? 'pending' : 'none',
+                orderId
+            ]);
+
+            if (cashbackInfo.amount > 0) {
+                await runQuery(`
+                    INSERT INTO cashback_records (user_id, order_id, rule_id, rule_name, rule_type, cashback_amount, order_amount, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+                `, [
+                    req.session.userId,
+                    orderId,
+                    cashbackInfo.ruleId,
+                    cashbackInfo.ruleName,
+                    cashbackInfo.ruleType,
+                    cashbackInfo.amount,
+                    order.total_price
+                ]);
+            }
 
             await runQuery('COMMIT');
 
@@ -354,7 +381,8 @@ app.post('/api/orders/:id/pay', isAuthenticated, async (req, res) => {
             res.json({ 
                 success: true, 
                 order_id: orderId,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                cashback_amount: cashbackInfo.amount
             });
         } catch (error) {
             await runQuery('ROLLBACK');
@@ -398,10 +426,36 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
         try {
             await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
             await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [quantity, product_id]);
+            
+            const cashbackInfo = await calculateCashback(product_id, totalPrice);
+            
             const result = await runQuery(`
-                INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                VALUES (?, ?, ?, ?, 'paid')
-            `, [req.session.userId, product_id, quantity, totalPrice]);
+                INSERT INTO orders (user_id, product_id, quantity, total_price, status, cashback_amount, cashback_rule_id, cashback_status)
+                VALUES (?, ?, ?, ?, 'paid', ?, ?, ?)
+            `, [
+                req.session.userId, 
+                product_id, 
+                quantity, 
+                totalPrice,
+                cashbackInfo.amount,
+                cashbackInfo.ruleId,
+                cashbackInfo.amount > 0 ? 'pending' : 'none'
+            ]);
+
+            if (cashbackInfo.amount > 0) {
+                await runQuery(`
+                    INSERT INTO cashback_records (user_id, order_id, rule_id, rule_name, rule_type, cashback_amount, order_amount, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+                `, [
+                    req.session.userId,
+                    result.lastID,
+                    cashbackInfo.ruleId,
+                    cashbackInfo.ruleName,
+                    cashbackInfo.ruleType,
+                    cashbackInfo.amount,
+                    totalPrice
+                ]);
+            }
 
             await runQuery('COMMIT');
 
@@ -409,7 +463,8 @@ app.post('/api/purchase', isAuthenticated, async (req, res) => {
             res.json({ 
                 success: true, 
                 order_id: result.lastID,
-                new_balance: updatedUser.balance
+                new_balance: updatedUser.balance,
+                cashback_amount: cashbackInfo.amount
             });
         } catch (error) {
             await runQuery('ROLLBACK');
@@ -673,13 +728,48 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
         try {
             const orderIds = [];
+            const cashbackDetails = [];
+            
             for (const item of cartItems) {
                 const itemTotal = item.price * item.quantity;
+                const cashbackInfo = await calculateCashback(item.product_id, itemTotal);
+                
                 const result = await runQuery(`
-                    INSERT INTO orders (user_id, product_id, quantity, total_price, status)
-                    VALUES (?, ?, ?, ?, 'paid')
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
-                orderIds.push(result.lastID);
+                    INSERT INTO orders (user_id, product_id, quantity, total_price, status, cashback_amount, cashback_rule_id, cashback_status)
+                    VALUES (?, ?, ?, ?, 'paid', ?, ?, ?)
+                `, [
+                    req.session.userId, 
+                    item.product_id, 
+                    item.quantity, 
+                    itemTotal,
+                    cashbackInfo.amount,
+                    cashbackInfo.ruleId,
+                    cashbackInfo.amount > 0 ? 'pending' : 'none'
+                ]);
+                
+                const newOrderId = result.lastID;
+                orderIds.push(newOrderId);
+
+                if (cashbackInfo.amount > 0) {
+                    await runQuery(`
+                        INSERT INTO cashback_records (user_id, order_id, rule_id, rule_name, rule_type, cashback_amount, order_amount, status)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+                    `, [
+                        req.session.userId,
+                        newOrderId,
+                        cashbackInfo.ruleId,
+                        cashbackInfo.ruleName,
+                        cashbackInfo.ruleType,
+                        cashbackInfo.amount,
+                        itemTotal
+                    ]);
+                    
+                    cashbackDetails.push({
+                        order_id: newOrderId,
+                        product_name: item.name,
+                        cashback_amount: cashbackInfo.amount
+                    });
+                }
 
                 await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
             }
@@ -697,7 +787,8 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
                 order_ids: orderIds,
                 total_price: totalPrice,
                 new_balance: updatedUser.balance,
-                details: orderDetails
+                details: orderDetails,
+                cashback_details: cashbackDetails
             });
         } catch (error) {
             await runQuery('ROLLBACK');
@@ -711,6 +802,280 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+async function calculateCashback(productId, orderAmount) {
+    const rules = await allQuery(`
+        SELECT * FROM cashback_rules 
+        WHERE is_active = 1 
+        ORDER BY priority DESC, created_at ASC
+    `);
+
+    for (const rule of rules) {
+        if (rule.rule_type === 'product') {
+            const productIds = rule.product_ids ? JSON.parse(rule.product_ids) : [];
+            if (productIds.includes(productId)) {
+                let cashbackAmount = 0;
+                if (rule.min_amount && orderAmount < rule.min_amount) {
+                    continue;
+                }
+                if (rule.max_amount && orderAmount > rule.max_amount) {
+                    continue;
+                }
+                cashbackAmount = rule.cashback_value;
+                return {
+                    amount: cashbackAmount,
+                    ruleId: rule.id,
+                    ruleName: rule.name,
+                    ruleType: rule.rule_type
+                };
+            }
+        } else if (rule.rule_type === 'percentage') {
+            if (orderAmount >= rule.min_amount) {
+                if (rule.max_amount && orderAmount > rule.max_amount) {
+                    continue;
+                }
+                const cashbackAmount = orderAmount * rule.cashback_value;
+                return {
+                    amount: Math.round(cashbackAmount * 100) / 100,
+                    ruleId: rule.id,
+                    ruleName: rule.name,
+                    ruleType: rule.rule_type
+                };
+            }
+        } else if (rule.rule_type === 'fixed') {
+            if (orderAmount >= rule.min_amount) {
+                if (rule.max_amount && orderAmount > rule.max_amount) {
+                    continue;
+                }
+                return {
+                    amount: rule.cashback_value,
+                    ruleId: rule.id,
+                    ruleName: rule.name,
+                    ruleType: rule.rule_type
+                };
+            }
+        }
+    }
+
+    return {
+        amount: 0,
+        ruleId: null,
+        ruleName: null,
+        ruleType: null
+    };
+}
+
+app.get('/api/cashback/rules', isAdmin, async (req, res) => {
+    try {
+        const rules = await allQuery(`
+            SELECT * FROM cashback_rules 
+            ORDER BY priority DESC, created_at DESC
+        `);
+        res.json(rules);
+    } catch (error) {
+        console.error('Get cashback rules error:', error);
+        res.status(500).json({ error: '获取返现规则失败' });
+    }
+});
+
+app.post('/api/cashback/rules', isAdmin, async (req, res) => {
+    const { rule_type, name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority } = req.body;
+    
+    if (!rule_type || !name || cashback_value === undefined) {
+        return res.status(400).json({ error: '规则类型、名称和返现值是必填项' });
+    }
+
+    if (!['percentage', 'fixed', 'product'].includes(rule_type)) {
+        return res.status(400).json({ error: '无效的规则类型' });
+    }
+
+    if (rule_type === 'product' && (!product_ids || product_ids.length === 0)) {
+        return res.status(400).json({ error: '指定商品返现需要选择商品' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO cashback_rules (rule_type, name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+            rule_type,
+            name,
+            description || '',
+            min_amount || 0,
+            max_amount || null,
+            cashback_value,
+            product_ids ? JSON.stringify(product_ids) : null,
+            is_active !== undefined ? is_active : 1,
+            priority || 0
+        ]);
+
+        res.json({ success: true, rule_id: result.lastID });
+    } catch (error) {
+        console.error('Create cashback rule error:', error);
+        res.status(500).json({ error: '创建返现规则失败' });
+    }
+});
+
+app.put('/api/cashback/rules/:id', isAdmin, async (req, res) => {
+    const ruleId = req.params.id;
+    const { name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority } = req.body;
+
+    try {
+        const existingRule = await getQuery('SELECT * FROM cashback_rules WHERE id = ?', [ruleId]);
+        if (!existingRule) {
+            return res.status(404).json({ error: '返现规则不存在' });
+        }
+
+        await runQuery(`
+            UPDATE cashback_rules 
+            SET name = ?, description = ?, min_amount = ?, max_amount = ?, 
+                cashback_value = ?, product_ids = ?, is_active = ?, priority = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        `, [
+            name !== undefined ? name : existingRule.name,
+            description !== undefined ? description : existingRule.description,
+            min_amount !== undefined ? min_amount : existingRule.min_amount,
+            max_amount !== undefined ? max_amount : existingRule.max_amount,
+            cashback_value !== undefined ? cashback_value : existingRule.cashback_value,
+            product_ids !== undefined ? JSON.stringify(product_ids) : existingRule.product_ids,
+            is_active !== undefined ? is_active : existingRule.is_active,
+            priority !== undefined ? priority : existingRule.priority,
+            ruleId
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Update cashback rule error:', error);
+        res.status(500).json({ error: '更新返现规则失败' });
+    }
+});
+
+app.delete('/api/cashback/rules/:id', isAdmin, async (req, res) => {
+    const ruleId = req.params.id;
+
+    try {
+        const result = await runQuery('DELETE FROM cashback_rules WHERE id = ?', [ruleId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '返现规则不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Delete cashback rule error:', error);
+        res.status(500).json({ error: '删除返现规则失败' });
+    }
+});
+
+app.post('/api/cashback/claim/:orderId', isAuthenticated, async (req, res) => {
+    const orderId = req.params.orderId;
+
+    try {
+        const order = await getQuery(`
+            SELECT o.*, cr.id as record_id
+            FROM orders o
+            LEFT JOIN cashback_records cr ON o.id = cr.order_id
+            WHERE o.id = ? AND o.user_id = ?
+        `, [orderId, req.session.userId]);
+
+        if (!order) {
+            return res.status(404).json({ error: '订单不存在' });
+        }
+
+        if (order.cashback_status !== 'pending') {
+            return res.status(400).json({ error: '该订单无可领取的返现' });
+        }
+
+        if (order.cashback_amount <= 0) {
+            return res.status(400).json({ error: '返现金额必须大于0' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+
+        try {
+            await runQuery('UPDATE users SET balance = balance + ? WHERE id = ?', [order.cashback_amount, req.session.userId]);
+            await runQuery("UPDATE orders SET cashback_status = 'claimed' WHERE id = ?", [orderId]);
+            await runQuery(`
+                UPDATE cashback_records 
+                SET status = 'claimed', claimed_at = CURRENT_TIMESTAMP 
+                WHERE order_id = ?
+            `, [orderId]);
+
+            await runQuery('COMMIT');
+
+            const updatedUser = await getQuery('SELECT balance FROM users WHERE id = ?', [req.session.userId]);
+            res.json({ 
+                success: true, 
+                cashback_amount: order.cashback_amount,
+                new_balance: updatedUser.balance
+            });
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+    } catch (error) {
+        console.error('Claim cashback error:', error);
+        res.status(500).json({ error: '领取返现失败' });
+    }
+});
+
+app.get('/api/cashback/records', isAuthenticated, async (req, res) => {
+    try {
+        const records = await allQuery(`
+            SELECT cr.*, o.product_name, o.product_image
+            FROM cashback_records cr
+            JOIN (
+                SELECT o.id, p.name as product_name, p.image as product_image
+                FROM orders o
+                JOIN products p ON o.product_id = p.id
+            ) o ON cr.order_id = o.id
+            WHERE cr.user_id = ?
+            ORDER BY cr.created_at DESC
+        `, [req.session.userId]);
+
+        res.json(records);
+    } catch (error) {
+        console.error('Get cashback records error:', error);
+        res.status(500).json({ error: '获取返现记录失败' });
+    }
+});
+
+app.get('/api/cashback/stats', isAuthenticated, async (req, res) => {
+    try {
+        const stats = await getQuery(`
+            SELECT 
+                COUNT(*) as total_count,
+                SUM(CASE WHEN status = 'claimed' THEN cashback_amount ELSE 0 END) as total_claimed,
+                SUM(CASE WHEN status = 'pending' THEN cashback_amount ELSE 0 END) as total_pending
+            FROM cashback_records
+            WHERE user_id = ?
+        `, [req.session.userId]);
+
+        res.json({
+            total_count: stats.total_count || 0,
+            total_claimed: stats.total_claimed || 0,
+            total_pending: stats.total_pending || 0
+        });
+    } catch (error) {
+        console.error('Get cashback stats error:', error);
+        res.status(500).json({ error: '获取返现统计失败' });
+    }
+});
+
+app.get('/api/orders', isAuthenticated, async (req, res) => {
+    try {
+        const orders = await allQuery(`
+            SELECT o.*, p.name as product_name, p.image as product_image, p.price as product_price
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.user_id = ?
+            ORDER BY o.created_at DESC
+        `, [req.session.userId]);
+
+        res.json(orders);
+    } catch (error) {
+        console.error('Get orders error:', error);
+        res.status(500).json({ error: '获取订单列表失败' });
+    }
 });
 
 app.listen(PORT, () => {
