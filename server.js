@@ -879,6 +879,28 @@ app.get('/api/cashback/rules', isAdmin, async (req, res) => {
     }
 });
 
+async function getNextHighestPriority(ruleType) {
+    const maxPriorityResult = await getQuery(`
+        SELECT MAX(priority) as max_priority FROM cashback_rules
+    `);
+    const currentMax = maxPriorityResult.max_priority || 0;
+    if (ruleType === 'product') {
+        return currentMax + 100;
+    }
+    return currentMax + 1;
+}
+
+async function isPriorityDuplicate(priority, excludeRuleId = null) {
+    let query = 'SELECT COUNT(*) as count FROM cashback_rules WHERE priority = ?';
+    const params = [priority];
+    if (excludeRuleId) {
+        query += ' AND id != ?';
+        params.push(excludeRuleId);
+    }
+    const result = await getQuery(query, params);
+    return result.count > 0;
+}
+
 app.post('/api/cashback/rules', isAdmin, async (req, res) => {
     const { rule_type, name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority } = req.body;
     
@@ -895,6 +917,21 @@ app.post('/api/cashback/rules', isAdmin, async (req, res) => {
     }
 
     try {
+        let finalPriority;
+        if (rule_type === 'product') {
+            finalPriority = await getNextHighestPriority('product');
+        } else {
+            if (priority !== undefined && priority !== null) {
+                const isDuplicate = await isPriorityDuplicate(priority);
+                if (isDuplicate) {
+                    return res.status(400).json({ error: '优先级已被使用，请选择其他优先级' });
+                }
+                finalPriority = priority;
+            } else {
+                finalPriority = await getNextHighestPriority(rule_type);
+            }
+        }
+
         const result = await runQuery(`
             INSERT INTO cashback_rules (rule_type, name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -907,7 +944,7 @@ app.post('/api/cashback/rules', isAdmin, async (req, res) => {
             cashback_value,
             product_ids ? JSON.stringify(product_ids) : null,
             is_active !== undefined ? is_active : 1,
-            priority || 0
+            finalPriority
         ]);
 
         res.json({ success: true, rule_id: result.lastID });
@@ -919,12 +956,27 @@ app.post('/api/cashback/rules', isAdmin, async (req, res) => {
 
 app.put('/api/cashback/rules/:id', isAdmin, async (req, res) => {
     const ruleId = req.params.id;
-    const { name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority } = req.body;
+    const { name, description, min_amount, max_amount, cashback_value, product_ids, is_active, priority, rule_type } = req.body;
 
     try {
         const existingRule = await getQuery('SELECT * FROM cashback_rules WHERE id = ?', [ruleId]);
         if (!existingRule) {
             return res.status(404).json({ error: '返现规则不存在' });
+        }
+
+        const finalRuleType = rule_type !== undefined ? rule_type : existingRule.rule_type;
+        let finalPriority;
+
+        if (finalRuleType === 'product') {
+            finalPriority = await getNextHighestPriority('product');
+        } else if (priority !== undefined && priority !== null) {
+            const isDuplicate = await isPriorityDuplicate(priority, ruleId);
+            if (isDuplicate) {
+                return res.status(400).json({ error: '优先级已被使用，请选择其他优先级' });
+            }
+            finalPriority = priority;
+        } else {
+            finalPriority = existingRule.priority;
         }
 
         await runQuery(`
@@ -940,7 +992,7 @@ app.put('/api/cashback/rules/:id', isAdmin, async (req, res) => {
             cashback_value !== undefined ? cashback_value : existingRule.cashback_value,
             product_ids !== undefined ? JSON.stringify(product_ids) : existingRule.product_ids,
             is_active !== undefined ? is_active : existingRule.is_active,
-            priority !== undefined ? priority : existingRule.priority,
+            finalPriority,
             ruleId
         ]);
 

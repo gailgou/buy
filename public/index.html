@@ -350,11 +350,11 @@
                     <textarea id="cashback-rule-desc" rows="2" placeholder="描述此返现规则"></textarea>
                 </div>
                 <div class="form-row">
-                    <div class="form-group">
+                    <div class="form-group" id="cashback-min-amount-group">
                         <label>最低订单金额 (¥)</label>
                         <input type="number" id="cashback-min-amount" min="0" step="0.01" placeholder="不限制填 0">
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="cashback-max-amount-group">
                         <label>最高订单金额 (¥)</label>
                         <input type="number" id="cashback-max-amount" min="0" step="0.01" placeholder="不限制可留空">
                     </div>
@@ -369,7 +369,7 @@
                     <div id="cashback-product-list" class="product-select-list"></div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group">
+                    <div class="form-group" id="cashback-priority-group">
                         <label>优先级 (数字越大优先级越高)</label>
                         <input type="number" id="cashback-priority" min="0" step="1" value="0">
                     </div>

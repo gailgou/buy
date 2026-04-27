@@ -1375,26 +1375,41 @@ function handleRuleTypeChange() {
     const valueLabel = document.getElementById('cashback-value-label');
     const valueHelp = document.getElementById('cashback-value-help');
     const productGroup = document.getElementById('cashback-product-group');
+    const priorityGroup = document.getElementById('cashback-priority-group');
+    const minAmountGroup = document.getElementById('cashback-min-amount-group');
+    const maxAmountGroup = document.getElementById('cashback-max-amount-group');
 
     if (type === 'percentage') {
         valueLabel.textContent = '返现比例 (例如: 0.1 表示 10%) *';
         valueHelp.textContent = '输入小数，如 0.1 表示 10% 返现';
         valueGroup.style.display = 'block';
         productGroup.style.display = 'none';
+        priorityGroup.style.display = 'block';
+        minAmountGroup.style.display = 'block';
+        maxAmountGroup.style.display = 'block';
     } else if (type === 'fixed') {
         valueLabel.textContent = '返现金额 (¥) *';
         valueHelp.textContent = '输入固定返现金额';
         valueGroup.style.display = 'block';
         productGroup.style.display = 'none';
+        priorityGroup.style.display = 'block';
+        minAmountGroup.style.display = 'block';
+        maxAmountGroup.style.display = 'block';
     } else if (type === 'product') {
         valueLabel.textContent = '返现金额 (¥) *';
         valueHelp.textContent = '输入指定商品的返现金额';
         valueGroup.style.display = 'block';
         productGroup.style.display = 'block';
+        priorityGroup.style.display = 'none';
+        minAmountGroup.style.display = 'none';
+        maxAmountGroup.style.display = 'none';
         loadProductsForSelection();
     } else {
         valueGroup.style.display = 'none';
         productGroup.style.display = 'none';
+        priorityGroup.style.display = 'block';
+        minAmountGroup.style.display = 'block';
+        maxAmountGroup.style.display = 'block';
     }
 }
 
@@ -1434,6 +1449,9 @@ function clearCashbackRuleForm() {
     document.getElementById('cashback-rule-title').textContent = '新建返现规则';
     document.getElementById('cashback-value-group').style.display = 'none';
     document.getElementById('cashback-product-group').style.display = 'none';
+    document.getElementById('cashback-priority-group').style.display = 'block';
+    document.getElementById('cashback-min-amount-group').style.display = 'block';
+    document.getElementById('cashback-max-amount-group').style.display = 'block';
     document.getElementById('cashback-rule-error').style.display = 'none';
 }
 
@@ -1539,13 +1557,19 @@ async function handleCashbackRuleSubmit(e) {
         rule_type: ruleType,
         name: name,
         description: document.getElementById('cashback-rule-desc').value.trim() || null,
-        min_amount: minAmount,
-        max_amount: maxAmount,
+        min_amount: ruleType === 'product' ? 0 : (parseFloat(document.getElementById('cashback-min-amount').value) || 0),
+        max_amount: ruleType === 'product' ? null : (document.getElementById('cashback-max-amount').value ? parseFloat(document.getElementById('cashback-max-amount').value) : null),
         cashback_value: cashbackValue,
         product_ids: productIds,
-        is_active: document.getElementById('cashback-is-active').checked ? 1 : 0,
-        priority: parseInt(document.getElementById('cashback-priority').value) || 0
+        is_active: document.getElementById('cashback-is-active').checked ? 1 : 0
     };
+
+    if (ruleType !== 'product') {
+        const priorityValue = parseInt(document.getElementById('cashback-priority').value);
+        if (!isNaN(priorityValue)) {
+            ruleData.priority = priorityValue;
+        }
+    }
 
     try {
         let response;
