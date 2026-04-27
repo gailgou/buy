@@ -496,7 +496,24 @@ function renderOrders(orders) {
         return;
     }
     
-    container.innerHTML = orders.map(order => `
+    container.innerHTML = orders.map(order => {
+        let cashbackHtml = '';
+        if (order.cashback_status === 'pending') {
+            cashbackHtml = `
+                <div class="order-cashback">
+                    <span class="cashback-info">🎉 可领取返现 ¥${order.cashback_amount.toFixed(2)}</span>
+                    <button class="btn btn-success btn-small" onclick="claimCashback(${order.id})">领取返现</button>
+                </div>
+            `;
+        } else if (order.cashback_status === 'claimed') {
+            cashbackHtml = `
+                <div class="order-cashback">
+                    <span class="cashback-claimed">✓ 已领取返现 ¥${order.cashback_amount.toFixed(2)}</span>
+                </div>
+            `;
+        }
+        
+        return `
         <div class="order-card">
             <img src="${order.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
                  alt="${order.product_name}" class="order-image">
@@ -505,6 +522,7 @@ function renderOrders(orders) {
                 <p>订单号: #${order.id}</p>
                 <p>数量: ${order.quantity} 件</p>
                 <p>下单时间: ${new Date(order.created_at).toLocaleString('zh-CN')}</p>
+                ${cashbackHtml}
             </div>
             <span class="order-status status-${order.status}">${order.status === 'paid' ? '已付款' : '未付款'}</span>
             <span class="order-total">¥${order.total_price.toFixed(2)}</span>
@@ -514,7 +532,7 @@ function renderOrders(orders) {
                 </div>
             ` : ''}
         </div>
-    `).join('');
+    `}).join('');
 }
 
 async function payOrderFromList(orderId, productId, productName, productPrice, quantity, totalPrice) {
@@ -1157,5 +1175,408 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'cashback') {
+        loadCashbackRecords();
     }
 }
+
+async function claimCashback(orderId) {
+    try {
+        const response = await fetch(`/api/cashback/claim/${orderId}`, {
+            method: 'POST'
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            if (currentUser) {
+                currentUser.balance = data.new_balance;
+                document.getElementById('balance-display').textContent = data.new_balance.toFixed(2);
+            }
+            loadOrders();
+            showToast(`返现领取成功！¥${data.cashback_amount.toFixed(2)} 已存入您的账户`);
+        } else {
+            showToast(data.error || '领取返现失败');
+        }
+    } catch (error) {
+        console.error('Claim cashback error:', error);
+        showToast('领取返现失败，请重试');
+    }
+}
+
+async function loadCashbackRecords() {
+    try {
+        const [statsResponse, recordsResponse] = await Promise.all([
+            fetch('/api/cashback/stats'),
+            fetch('/api/cashback/records')
+        ]);
+
+        if (statsResponse.ok) {
+            const stats = await statsResponse.json();
+            renderCashbackStats(stats);
+        }
+
+        if (recordsResponse.ok) {
+            const records = await recordsResponse.json();
+            renderCashbackRecords(records);
+        }
+    } catch (error) {
+        console.error('Load cashback records error:', error);
+        showToast('加载返现记录失败');
+    }
+}
+
+function renderCashbackStats(stats) {
+    const container = document.getElementById('cashback-stats');
+    container.innerHTML = `
+        <div class="stat-card">
+            <div class="stat-value">¥${stats.total_claimed.toFixed(2)}</div>
+            <div class="stat-label">已领取返现</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">¥${stats.total_pending.toFixed(2)}</div>
+            <div class="stat-label">待领取返现</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value">${stats.total_count}</div>
+            <div class="stat-label">总返现次数</div>
+        </div>
+    `;
+}
+
+function renderCashbackRecords(records) {
+    const container = document.getElementById('cashback-records-container');
+    
+    if (records.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">💰</div>
+                <p>暂无返现记录</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = records.map(record => `
+        <div class="cashback-record-card">
+            <img src="${record.product_image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 60 60%22><rect fill=%22%23f0f0f0%22 width=%2260%22 height=%2260%22/></svg>'}" 
+                 alt="${record.product_name}" class="record-image">
+            <div class="record-info">
+                <h4>${record.product_name}</h4>
+                <p>规则: ${record.rule_name || '未命名规则'}</p>
+                <p>订单金额: ¥${record.order_amount.toFixed(2)}</p>
+                <p>时间: ${new Date(record.created_at).toLocaleString('zh-CN')}</p>
+            </div>
+            <div class="record-status">
+                <span class="cashback-amount ${record.status}">
+                    ${record.status === 'claimed' ? '+' : ''}¥${record.cashback_amount.toFixed(2)}
+                </span>
+                <span class="status-badge status-${record.status}">
+                    ${record.status === 'claimed' ? '已领取' : record.status === 'pending' ? '待领取' : '已过期'}
+                </span>
+            </div>
+        </div>
+    `).join('');
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tabs .tab-btn').forEach(btn => btn.classList.remove('active'));
+    event.target.classList.add('active');
+
+    document.getElementById('admin-products-section').style.display = tab === 'products' ? 'block' : 'none';
+    document.getElementById('admin-cashback-section').style.display = tab === 'cashback-rules' ? 'block' : 'none';
+
+    if (tab === 'cashback-rules') {
+        loadCashbackRules();
+    }
+}
+
+async function loadCashbackRules() {
+    try {
+        const response = await fetch('/api/cashback/rules');
+        if (response.ok) {
+            const rules = await response.json();
+            renderCashbackRules(rules);
+        }
+    } catch (error) {
+        console.error('Load cashback rules error:', error);
+        showToast('加载返现规则失败');
+    }
+}
+
+function renderCashbackRules(rules) {
+    const container = document.getElementById('cashback-rules-container');
+    
+    if (rules.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📋</div>
+                <p>暂无返现规则</p>
+            </div>
+        `;
+        return;
+    }
+    
+    const typeLabels = {
+        'percentage': '按比例返现',
+        'fixed': '固定金额',
+        'product': '指定商品'
+    };
+
+    container.innerHTML = rules.map(rule => {
+        let cashbackDisplay = '';
+        if (rule.rule_type === 'percentage') {
+            cashbackDisplay = `返现比例: ${(rule.cashback_value * 100).toFixed(1)}%`;
+        } else if (rule.rule_type === 'fixed') {
+            cashbackDisplay = `返现金额: ¥${rule.cashback_value.toFixed(2)}`;
+        } else {
+            cashbackDisplay = `返现金额: ¥${rule.cashback_value.toFixed(2)}`;
+        }
+        
+        let amountRange = '';
+        if (rule.min_amount > 0 || rule.max_amount) {
+            amountRange = '适用金额: ';
+            if (rule.min_amount > 0) {
+                amountRange += `¥${rule.min_amount.toFixed(2)}`;
+            }
+            if (rule.max_amount) {
+                amountRange += rule.min_amount > 0 ? ` - ¥${rule.max_amount.toFixed(2)}` : `≤ ¥${rule.max_amount.toFixed(2)}`;
+            }
+            if (rule.min_amount <= 0 && !rule.max_amount) {
+                amountRange += '不限';
+            }
+        }
+        
+        return `
+        <div class="cashback-rule-card ${rule.is_active ? 'active' : 'inactive'}">
+            <div class="rule-header">
+                <h4>${rule.name}</h4>
+                <span class="rule-badge ${rule.is_active ? 'active' : 'inactive'}">
+                    ${rule.is_active ? '已启用' : '已禁用'}
+                </span>
+            </div>
+            <div class="rule-info">
+                <span class="rule-type">${typeLabels[rule.rule_type]}</span>
+                <span>${cashbackDisplay}</span>
+                ${amountRange ? `<span>${amountRange}</span>` : ''}
+                ${rule.description ? `<span class="rule-desc">${rule.description}</span>` : ''}
+            </div>
+            <div class="rule-actions">
+                <button class="btn btn-secondary btn-small" onclick="editCashbackRule(${rule.id})">编辑</button>
+                <button class="btn btn-danger btn-small" onclick="deleteCashbackRule(${rule.id})">删除</button>
+            </div>
+        </div>
+    `}).join('');
+}
+
+function handleRuleTypeChange() {
+    const type = document.getElementById('cashback-rule-type').value;
+    const valueGroup = document.getElementById('cashback-value-group');
+    const valueLabel = document.getElementById('cashback-value-label');
+    const valueHelp = document.getElementById('cashback-value-help');
+    const productGroup = document.getElementById('cashback-product-group');
+
+    if (type === 'percentage') {
+        valueLabel.textContent = '返现比例 (例如: 0.1 表示 10%) *';
+        valueHelp.textContent = '输入小数，如 0.1 表示 10% 返现';
+        valueGroup.style.display = 'block';
+        productGroup.style.display = 'none';
+    } else if (type === 'fixed') {
+        valueLabel.textContent = '返现金额 (¥) *';
+        valueHelp.textContent = '输入固定返现金额';
+        valueGroup.style.display = 'block';
+        productGroup.style.display = 'none';
+    } else if (type === 'product') {
+        valueLabel.textContent = '返现金额 (¥) *';
+        valueHelp.textContent = '输入指定商品的返现金额';
+        valueGroup.style.display = 'block';
+        productGroup.style.display = 'block';
+        loadProductsForSelection();
+    } else {
+        valueGroup.style.display = 'none';
+        productGroup.style.display = 'none';
+    }
+}
+
+async function loadProductsForSelection() {
+    try {
+        const response = await fetch('/api/products');
+        if (response.ok) {
+            const products = await response.json();
+            renderProductSelection(products);
+        }
+    } catch (error) {
+        console.error('Load products for selection error:', error);
+    }
+}
+
+function renderProductSelection(products) {
+    const container = document.getElementById('cashback-product-list');
+    container.innerHTML = products.map(product => `
+        <label class="product-select-item">
+            <input type="checkbox" class="product-checkbox" value="${product.id}">
+            <span class="product-select-name">${product.name}</span>
+            <span class="product-select-price">¥${product.price.toFixed(2)}</span>
+        </label>
+    `).join('');
+}
+
+function clearCashbackRuleForm() {
+    document.getElementById('edit-cashback-rule-id').value = '';
+    document.getElementById('cashback-rule-name').value = '';
+    document.getElementById('cashback-rule-type').value = '';
+    document.getElementById('cashback-rule-desc').value = '';
+    document.getElementById('cashback-min-amount').value = '';
+    document.getElementById('cashback-max-amount').value = '';
+    document.getElementById('cashback-value').value = '';
+    document.getElementById('cashback-priority').value = 0;
+    document.getElementById('cashback-is-active').checked = true;
+    document.getElementById('cashback-rule-title').textContent = '新建返现规则';
+    document.getElementById('cashback-value-group').style.display = 'none';
+    document.getElementById('cashback-product-group').style.display = 'none';
+    document.getElementById('cashback-rule-error').style.display = 'none';
+}
+
+async function editCashbackRule(ruleId) {
+    try {
+        const response = await fetch('/api/cashback/rules');
+        if (response.ok) {
+            const rules = await response.json();
+            const rule = rules.find(r => r.id === ruleId);
+            if (rule) {
+                document.getElementById('edit-cashback-rule-id').value = rule.id;
+                document.getElementById('cashback-rule-name').value = rule.name;
+                document.getElementById('cashback-rule-type').value = rule.rule_type;
+                document.getElementById('cashback-rule-desc').value = rule.description || '';
+                document.getElementById('cashback-min-amount').value = rule.min_amount || '';
+                document.getElementById('cashback-max-amount').value = rule.max_amount || '';
+                document.getElementById('cashback-value').value = rule.cashback_value;
+                document.getElementById('cashback-priority').value = rule.priority || 0;
+                document.getElementById('cashback-is-active').checked = rule.is_active === 1;
+                document.getElementById('cashback-rule-title').textContent = '编辑返现规则';
+                
+                handleRuleTypeChange();
+                
+                if (rule.rule_type === 'product' && rule.product_ids) {
+                    const productIds = JSON.parse(rule.product_ids);
+                    await loadProductsForSelection();
+                    const checkboxes = document.querySelectorAll('.product-checkbox');
+                    checkboxes.forEach(cb => {
+                        if (productIds.includes(parseInt(cb.value))) {
+                            cb.checked = true;
+                        }
+                    });
+                }
+                
+                showModal('add-cashback-rule');
+            }
+        }
+    } catch (error) {
+        console.error('Edit cashback rule error:', error);
+        showToast('加载规则信息失败');
+    }
+}
+
+async function deleteCashbackRule(ruleId) {
+    if (!confirm('确定要删除这个返现规则吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/cashback/rules/${ruleId}`, {
+            method: 'DELETE'
+        });
+
+        if (response.ok) {
+            loadCashbackRules();
+            showToast('返现规则已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        console.error('Delete cashback rule error:', error);
+        showToast('删除失败，请重试');
+    }
+}
+
+async function handleCashbackRuleSubmit(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-cashback-rule-id').value;
+    const ruleType = document.getElementById('cashback-rule-type').value;
+    const name = document.getElementById('cashback-rule-name').value.trim();
+    const cashbackValue = parseFloat(document.getElementById('cashback-value').value);
+    
+    if (!ruleType || !name || isNaN(cashbackValue)) {
+        showError('cashback-rule-error', '请填写所有必填项');
+        return;
+    }
+
+    if (ruleType === 'percentage' && (cashbackValue <= 0 || cashbackValue >= 1)) {
+        showError('cashback-rule-error', '返现比例必须在 0 到 1 之间');
+        return;
+    }
+
+    let productIds = null;
+    if (ruleType === 'product') {
+        const checkedProducts = document.querySelectorAll('.product-checkbox:checked');
+        productIds = Array.from(checkedProducts).map(cb => parseInt(cb.value));
+        if (productIds.length === 0) {
+            showError('cashback-rule-error', '请至少选择一个商品');
+            return;
+        }
+    }
+
+    const minAmount = parseFloat(document.getElementById('cashback-min-amount').value) || 0;
+    const maxAmountStr = document.getElementById('cashback-max-amount').value;
+    const maxAmount = maxAmountStr ? parseFloat(maxAmountStr) : null;
+    
+    if (maxAmount !== null && minAmount > maxAmount) {
+        showError('cashback-rule-error', '最低金额不能大于最高金额');
+        return;
+    }
+
+    const ruleData = {
+        rule_type: ruleType,
+        name: name,
+        description: document.getElementById('cashback-rule-desc').value.trim() || null,
+        min_amount: minAmount,
+        max_amount: maxAmount,
+        cashback_value: cashbackValue,
+        product_ids: productIds,
+        is_active: document.getElementById('cashback-is-active').checked ? 1 : 0,
+        priority: parseInt(document.getElementById('cashback-priority').value) || 0
+    };
+
+    try {
+        let response;
+        const url = editId ? `/api/cashback/rules/${editId}` : '/api/cashback/rules';
+        const method = editId ? 'PUT' : 'POST';
+
+        response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(ruleData)
+        });
+
+        const data = await response.json();
+
+        if (response.ok) {
+            hideModal('add-cashback-rule');
+            clearCashbackRuleForm();
+            loadCashbackRules();
+            showToast(editId ? '返现规则更新成功！' : '返现规则创建成功！');
+        } else {
+            showError('cashback-rule-error', data.error);
+        }
+    } catch (error) {
+        console.error('Save cashback rule error:', error);
+        showError('cashback-rule-error', '操作失败，请重试');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const cashbackForm = document.getElementById('cashback-rule-form');
+    if (cashbackForm) {
+        cashbackForm.addEventListener('submit', handleCashbackRuleSubmit);
+    }
+});

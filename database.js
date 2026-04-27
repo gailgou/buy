@@ -64,6 +64,9 @@ async function initDatabase() {
       quantity INTEGER NOT NULL,
       total_price REAL NOT NULL,
       status TEXT DEFAULT 'unpaid',
+      cashback_amount REAL DEFAULT 0,
+      cashback_rule_id INTEGER,
+      cashback_status TEXT DEFAULT 'none',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (user_id) REFERENCES users(id),
       FOREIGN KEY (product_id) REFERENCES products(id)
@@ -82,6 +85,41 @@ async function initDatabase() {
       FOREIGN KEY (product_id) REFERENCES products(id),
       UNIQUE(user_id, product_id),
       UNIQUE(session_id, product_id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS cashback_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      rule_type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      description TEXT,
+      min_amount REAL DEFAULT 0,
+      max_amount REAL,
+      cashback_value REAL NOT NULL,
+      product_ids TEXT,
+      is_active INTEGER DEFAULT 1,
+      priority INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS cashback_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      order_id INTEGER NOT NULL,
+      rule_id INTEGER,
+      rule_name TEXT,
+      rule_type TEXT,
+      cashback_amount REAL NOT NULL,
+      order_amount REAL NOT NULL,
+      status TEXT DEFAULT 'pending',
+      claimed_at DATETIME,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id),
+      FOREIGN KEY (order_id) REFERENCES orders(id)
     )
   `);
 
