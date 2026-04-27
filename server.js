@@ -163,7 +163,25 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
 
 app.get('/api/products', async (req, res) => {
     try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+        const categoryId = req.query.category_id;
+        let products;
+        
+        if (categoryId) {
+            products = await allQuery(`
+                SELECT p.*, c.name as category_name, c.id as category_id
+                FROM products p
+                LEFT JOIN categories c ON p.category_id = c.id
+                WHERE p.category_id = ?
+                ORDER BY p.created_at DESC
+            `, [categoryId]);
+        } else {
+            products = await allQuery(`
+                SELECT p.*, c.name as category_name
+                FROM products p
+                LEFT JOIN categories c ON p.category_id = c.id
+                ORDER BY p.created_at DESC
+            `);
+        }
         res.json(products);
     } catch (error) {
         res.status(500).json({ error: '获取商品列表失败' });
@@ -172,7 +190,13 @@ app.get('/api/products', async (req, res) => {
 
 app.get('/api/products/:id', async (req, res) => {
     try {
-        const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
+        const product = await getQuery(`
+            SELECT p.*, c.name as category_name
+            FROM products p
+            LEFT JOIN categories c ON p.category_id = c.id
+            WHERE p.id = ?
+        `, [req.params.id]);
+        
         if (product) {
             res.json(product);
         } else {
@@ -184,7 +208,7 @@ app.get('/api/products/:id', async (req, res) => {
 });
 
 app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
-    const { name, image_url, stock, price, description } = req.body;
+    const { name, image_url, stock, price, description, category_id } = req.body;
     
     if (!name || !price || price <= 0) {
         return res.status(400).json({ error: '商品名称和有效价格是必填项' });
@@ -196,10 +220,18 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
             imagePath = `/uploads/${req.file.filename}`;
         }
 
+        let categoryId = null;
+        if (category_id && category_id !== '') {
+            const category = await getQuery('SELECT * FROM categories WHERE id = ?', [category_id]);
+            if (category) {
+                categoryId = category.id;
+            }
+        }
+
         const result = await runQuery(`
-            INSERT INTO products (name, image, stock, price, description)
-            VALUES (?, ?, ?, ?, ?)
-        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '']);
+            INSERT INTO products (name, image, stock, price, description, category_id)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '', categoryId]);
 
         res.json({ success: true, product_id: result.lastID });
     } catch (error) {
@@ -208,7 +240,7 @@ app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
 });
 
 app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) => {
-    const { name, image_url, stock, price, description } = req.body;
+    const { name, image_url, stock, price, description, category_id } = req.body;
     const productId = req.params.id;
 
     try {
@@ -224,16 +256,29 @@ app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) =
             imagePath = image_url;
         }
 
+        let categoryId = existingProduct.category_id;
+        if (category_id !== undefined) {
+            if (category_id === null || category_id === '') {
+                categoryId = null;
+            } else {
+                const category = await getQuery('SELECT * FROM categories WHERE id = ?', [category_id]);
+                if (category) {
+                    categoryId = category.id;
+                }
+            }
+        }
+
         await runQuery(`
             UPDATE products 
-            SET name = ?, image = ?, stock = ?, price = ?, description = ?
+            SET name = ?, image = ?, stock = ?, price = ?, description = ?, category_id = ?
             WHERE id = ?
         `, [
-            name || existingProduct.name,
+            name !== undefined ? name : existingProduct.name,
             imagePath,
             stock !== undefined ? parseInt(stock) : existingProduct.stock,
             price !== undefined ? parseFloat(price) : existingProduct.price,
             description !== undefined ? description : existingProduct.description,
+            categoryId,
             productId
         ]);
 
@@ -254,6 +299,396 @@ app.delete('/api/products/:id', isAdmin, async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ error: '删除商品失败' });
+    }
+});
+
+app.get('/api/categories', async (req, res) => {
+    try {
+        const categories = await allQuery(`
+            SELECT c.*, COUNT(p.id) as product_count 
+            FROM categories c
+            LEFT JOIN products p ON c.id = p.category_id
+            GROUP BY c.id
+            ORDER BY c.sort_order ASC, c.created_at ASC
+        `);
+        res.json(categories);
+    } catch (error) {
+        res.status(500).json({ error: '获取分类列表失败' });
+    }
+});
+
+app.get('/api/categories/:id', async (req, res) => {
+    try {
+        const category = await getQuery(`
+            SELECT c.*, COUNT(p.id) as product_count 
+            FROM categories c
+            LEFT JOIN products p ON c.id = p.category_id
+            WHERE c.id = ?
+            GROUP BY c.id
+        `, [req.params.id]);
+        
+        if (category) {
+            res.json(category);
+        } else {
+            res.status(404).json({ error: '分类不存在' });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '获取分类信息失败' });
+    }
+});
+
+app.post('/api/categories', isAdmin, async (req, res) => {
+    const { name, description, sort_order } = req.body;
+    
+    if (!name || name.trim() === '') {
+        return res.status(400).json({ error: '分类名称不能为空' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO categories (name, description, sort_order)
+            VALUES (?, ?, ?)
+        `, [name.trim(), description || '', parseInt(sort_order) || 0]);
+
+        res.json({ success: true, category_id: result.lastID });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '分类名称已存在' });
+        } else {
+            res.status(500).json({ error: '创建分类失败' });
+        }
+    }
+});
+
+app.put('/api/categories/:id', isAdmin, async (req, res) => {
+    const { name, description, sort_order } = req.body;
+    const categoryId = req.params.id;
+
+    try {
+        const existingCategory = await getQuery('SELECT * FROM categories WHERE id = ?', [categoryId]);
+        if (!existingCategory) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        await runQuery(`
+            UPDATE categories 
+            SET name = ?, description = ?, sort_order = ?
+            WHERE id = ?
+        `, [
+            name !== undefined ? name : existingCategory.name,
+            description !== undefined ? description : existingCategory.description,
+            sort_order !== undefined ? parseInt(sort_order) : existingCategory.sort_order,
+            categoryId
+        ]);
+
+        res.json({ success: true });
+    } catch (error) {
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '分类名称已存在' });
+        } else {
+            res.status(500).json({ error: '更新分类失败' });
+        }
+    }
+});
+
+app.delete('/api/categories/:id', isAdmin, async (req, res) => {
+    const categoryId = req.params.id;
+    
+    try {
+        const productsInCategory = await getQuery(
+            'SELECT COUNT(*) as count FROM products WHERE category_id = ?',
+            [categoryId]
+        );
+        
+        if (productsInCategory.count > 0) {
+            return res.status(400).json({ 
+                error: '该分类下还有商品，请先移除或删除这些商品',
+                product_count: productsInCategory.count
+            });
+        }
+
+        const result = await runQuery('DELETE FROM categories WHERE id = ?', [categoryId]);
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '删除分类失败' });
+    }
+});
+
+app.post('/api/preferences/record', isAuthenticated, async (req, res) => {
+    const { product_id, duration } = req.body;
+    
+    if (!product_id) {
+        return res.status(400).json({ error: '商品ID是必填项' });
+    }
+
+    const viewDuration = parseInt(duration) || 0;
+    
+    if (viewDuration < 30) {
+        return res.json({ 
+            success: true, 
+            message: '浏览时长不足30秒，未记录偏好',
+            recorded: false
+        });
+    }
+
+    try {
+        const product = await getQuery(`
+            SELECT p.*, c.id as category_id
+            FROM products p
+            LEFT JOIN categories c ON p.category_id = c.id
+            WHERE p.id = ?
+        `, [product_id]);
+
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        if (!product.category_id) {
+            return res.json({ 
+                success: true, 
+                message: '商品未配置分类，无法记录偏好',
+                recorded: false
+            });
+        }
+
+        const existingPref = await getQuery(`
+            SELECT * FROM user_preferences 
+            WHERE user_id = ? AND category_id = ?
+        `, [req.session.userId, product.category_id]);
+
+        if (existingPref) {
+            await runQuery(`
+                UPDATE user_preferences 
+                SET view_count = view_count + 1, 
+                    total_duration = total_duration + ?,
+                    last_viewed = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND category_id = ?
+            `, [viewDuration, req.session.userId, product.category_id]);
+        } else {
+            await runQuery(`
+                INSERT INTO user_preferences (user_id, category_id, view_count, total_duration)
+                VALUES (?, ?, 1, ?)
+            `, [req.session.userId, product.category_id, viewDuration]);
+        }
+
+        res.json({ 
+            success: true, 
+            message: '偏好已记录',
+            recorded: true,
+            category_id: product.category_id
+        });
+    } catch (error) {
+        console.error('Record preference error:', error);
+        res.status(500).json({ error: '记录偏好失败' });
+    }
+});
+
+app.get('/api/recommendations', isAuthenticated, async (req, res) => {
+    try {
+        const userId = req.session.userId;
+        const limit = parseInt(req.query.limit) || 20;
+
+        await runQuery(`
+            DELETE FROM user_dislikes 
+            WHERE user_id = ? AND expires_at < CURRENT_TIMESTAMP
+        `, [userId]);
+
+        const userDislikes = await allQuery(`
+            SELECT category_id FROM user_dislikes 
+            WHERE user_id = ? AND expires_at >= CURRENT_TIMESTAMP
+        `, [userId]);
+
+        const dislikedCategoryIds = userDislikes.map(d => d.category_id);
+
+        const userPreferences = await allQuery(`
+            SELECT up.category_id, c.name as category_name,
+                   up.view_count, up.total_duration,
+                   (up.view_count * 10 + up.total_duration / 60) as preference_score
+            FROM user_preferences up
+            JOIN categories c ON up.category_id = c.id
+            WHERE up.user_id = ?
+            ORDER BY preference_score DESC, up.last_viewed DESC
+        `, [userId]);
+
+        const dislikedPlaceholders = dislikedCategoryIds.length > 0 
+            ? dislikedCategoryIds.map(() => '?').join(',') 
+            : '';
+
+        let recommendedProducts = [];
+
+        if (userPreferences.length > 0) {
+            const preferredCategoryIds = userPreferences.map(p => p.category_id);
+            const productsByCategory = {};
+
+            for (const catId of preferredCategoryIds) {
+                if (dislikedCategoryIds.includes(catId)) continue;
+
+                let products;
+                if (dislikedPlaceholders) {
+                    products = await allQuery(`
+                        SELECT p.*, c.name as category_name
+                        FROM products p
+                        JOIN categories c ON p.category_id = c.id
+                        WHERE p.category_id = ? 
+                          AND p.category_id NOT IN (${dislikedPlaceholders})
+                          AND p.stock > 0
+                        ORDER BY p.created_at DESC
+                        LIMIT ?
+                    `, [catId, ...dislikedCategoryIds, 10]);
+                } else {
+                    products = await allQuery(`
+                        SELECT p.*, c.name as category_name
+                        FROM products p
+                        JOIN categories c ON p.category_id = c.id
+                        WHERE p.category_id = ? AND p.stock > 0
+                        ORDER BY p.created_at DESC
+                        LIMIT ?
+                    `, [catId, 10]);
+                }
+                productsByCategory[catId] = products;
+            }
+
+            let maxIndex = 0;
+            Object.values(productsByCategory).forEach(products => {
+                maxIndex = Math.max(maxIndex, products.length);
+            });
+
+            for (let i = 0; i < maxIndex && recommendedProducts.length < limit; i++) {
+                for (const catId of preferredCategoryIds) {
+                    if (dislikedCategoryIds.includes(catId)) continue;
+                    const products = productsByCategory[catId] || [];
+                    if (products[i] && recommendedProducts.length < limit) {
+                        recommendedProducts.push(products[i]);
+                    }
+                }
+            }
+        }
+
+        if (recommendedProducts.length < limit) {
+            const existingProductIds = recommendedProducts.map(p => p.id);
+            const remainingLimit = limit - recommendedProducts.length;
+            
+            let fallbackProducts;
+            
+            if (dislikedCategoryIds.length > 0) {
+                const dislikedIds = dislikedCategoryIds.join(',');
+                fallbackProducts = await allQuery(`
+                    SELECT p.*, c.name as category_name
+                    FROM products p
+                    LEFT JOIN categories c ON p.category_id = c.id
+                    WHERE p.stock > 0
+                      AND (p.category_id IS NULL OR p.category_id NOT IN (${dislikedIds}))
+                      AND p.id NOT IN (${existingProductIds.length > 0 ? existingProductIds.join(',') : '0'})
+                    ORDER BY p.created_at DESC
+                    LIMIT ?
+                `, [remainingLimit]);
+            } else {
+                fallbackProducts = await allQuery(`
+                    SELECT p.*, c.name as category_name
+                    FROM products p
+                    LEFT JOIN categories c ON p.category_id = c.id
+                    WHERE p.stock > 0
+                      AND p.id NOT IN (${existingProductIds.length > 0 ? existingProductIds.join(',') : '0'})
+                    ORDER BY p.created_at DESC
+                    LIMIT ?
+                `, [remainingLimit]);
+            }
+            
+            recommendedProducts = [...recommendedProducts, ...fallbackProducts];
+        }
+
+        res.json({
+            success: true,
+            products: recommendedProducts,
+            has_preferences: userPreferences.length > 0,
+            preferences: userPreferences.slice(0, 5),
+            disliked_count: dislikedCategoryIds.length
+        });
+    } catch (error) {
+        console.error('Get recommendations error:', error);
+        res.status(500).json({ error: '获取推荐失败' });
+    }
+});
+
+app.post('/api/dislikes', isAuthenticated, async (req, res) => {
+    const { product_id, category_id } = req.body;
+    
+    let targetCategoryId = category_id;
+
+    try {
+        if (!targetCategoryId && product_id) {
+            const product = await getQuery(`
+                SELECT p.*, c.id as category_id
+                FROM products p
+                LEFT JOIN categories c ON p.category_id = c.id
+                WHERE p.id = ?
+            `, [product_id]);
+
+            if (!product) {
+                return res.status(404).json({ error: '商品不存在' });
+            }
+
+            targetCategoryId = product.category_id;
+        }
+
+        if (!targetCategoryId) {
+            return res.status(400).json({ error: '无法确定商品分类' });
+        }
+
+        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+        const existingDislike = await getQuery(`
+            SELECT * FROM user_dislikes 
+            WHERE user_id = ? AND category_id = ?
+        `, [req.session.userId, targetCategoryId]);
+
+        if (existingDislike) {
+            await runQuery(`
+                UPDATE user_dislikes 
+                SET expires_at = ?, created_at = CURRENT_TIMESTAMP
+                WHERE user_id = ? AND category_id = ?
+            `, [expiresAt, req.session.userId, targetCategoryId]);
+        } else {
+            await runQuery(`
+                INSERT INTO user_dislikes (user_id, category_id, expires_at)
+                VALUES (?, ?, ?)
+            `, [req.session.userId, targetCategoryId, expiresAt]);
+        }
+
+        const category = await getQuery('SELECT * FROM categories WHERE id = ?', [targetCategoryId]);
+
+        res.json({
+            success: true,
+            message: `已标记"${category?.name || '该分类'}"为不感兴趣，24小时内不再推荐`,
+            category_id: targetCategoryId,
+            category_name: category?.name,
+            expires_at: expiresAt
+        });
+    } catch (error) {
+        console.error('Add dislike error:', error);
+        res.status(500).json({ error: '操作失败' });
+    }
+});
+
+app.get('/api/dislikes', isAuthenticated, async (req, res) => {
+    try {
+        const dislikes = await allQuery(`
+            SELECT ud.*, c.name as category_name
+            FROM user_dislikes ud
+            JOIN categories c ON ud.category_id = c.id
+            WHERE ud.user_id = ? AND ud.expires_at >= CURRENT_TIMESTAMP
+            ORDER BY ud.expires_at ASC
+        `, [req.session.userId]);
+
+        res.json({
+            success: true,
+            dislikes: dislikes
+        });
+    } catch (error) {
+        res.status(500).json({ error: '获取不感兴趣列表失败' });
     }
 });
 

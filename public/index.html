@@ -38,11 +38,18 @@
 
     <div class="container">
         <div id="shop-page" class="page">
-            <h2 class="page-title">精选商品</h2>
+            <div class="shop-tabs">
+                <button class="shop-tab-btn active" onclick="switchShopTab('all')">全部商品</button>
+                <button class="shop-tab-btn" onclick="switchShopTab('recommended')" id="recommended-tab-btn">猜你喜欢</button>
+            </div>
             <div id="guest-notice" class="notice" style="display: none;">
                 <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
             </div>
+            <div id="login-required-notice" class="notice notice-info" style="display: none;">
+                <span>💡 请先<a href="#" onclick="showModal('login')">登录</a>后查看专属推荐</span>
+            </div>
             <div id="products-grid" class="products-grid"></div>
+            <div id="recommended-grid" class="products-grid" style="display: none;"></div>
         </div>
 
         <div id="orders-page" class="page" style="display: none;">
@@ -85,11 +92,24 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="admin-tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('categories')">分类管理</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            <div id="admin-products-section" class="admin-section">
+                <h2 class="page-title">商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+            <div id="admin-categories-section" class="admin-section" style="display: none;">
+                <h2 class="page-title">分类管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-category')">添加新分类</button>
+                </div>
+                <div id="categories-list" class="categories-list"></div>
+            </div>
         </div>
     </div>
 
@@ -163,9 +183,15 @@
                 <img id="detail-image" src="" alt="">
                 <div class="product-info">
                     <h3 id="detail-name"></h3>
+                    <p class="detail-category" id="detail-category" style="display: none;">
+                        <span class="category-tag" id="detail-category-tag"></span>
+                    </p>
                     <p class="detail-price">¥<span id="detail-price"></span></p>
                     <p class="detail-stock">库存: <span id="detail-stock"></span> 件</p>
                     <p class="detail-description" id="detail-description"></p>
+                    <div class="view-timer-notice" id="view-timer-notice" style="display: none;">
+                        <span>⏱️ 已浏览 <span id="view-duration">0</span> 秒，继续浏览可记录您的兴趣偏好</span>
+                    </div>
                     <div class="purchase-section" id="purchase-section" style="display: none;">
                         <div class="quantity-selector">
                             <label>购买数量:</label>
@@ -298,11 +324,42 @@
                     </div>
                 </div>
                 <div class="form-group">
+                    <label>商品分类</label>
+                    <select id="product-category">
+                        <option value="">请选择分类（可选）</option>
+                    </select>
+                </div>
+                <div class="form-group">
                     <label>商品描述</label>
                     <textarea id="product-description" rows="4"></textarea>
                 </div>
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="add-category-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-category')">&times;</span>
+            <h3 id="add-category-title">添加分类</h3>
+            <form id="add-category-form" class="form">
+                <input type="hidden" id="edit-category-id">
+                <div class="form-group">
+                    <label>分类名称 *</label>
+                    <input type="text" id="category-name" required>
+                </div>
+                <div class="form-group">
+                    <label>排序</label>
+                    <input type="number" id="category-sort-order" min="0" value="0">
+                    <span style="font-size: 12px; color: #666;">数字越小越靠前</span>
+                </div>
+                <div class="form-group">
+                    <label>分类描述</label>
+                    <textarea id="category-description" rows="3"></textarea>
+                </div>
+                <div id="category-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存分类</button>
             </form>
         </div>
     </div>
