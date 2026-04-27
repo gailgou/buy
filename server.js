@@ -565,39 +565,8 @@ app.get('/api/recommendations', isAuthenticated, async (req, res) => {
                     }
                 }
             }
-        }
-
-        if (recommendedProducts.length < limit) {
-            const existingProductIds = recommendedProducts.map(p => p.id);
-            const remainingLimit = limit - recommendedProducts.length;
-            
-            let fallbackProducts;
-            
-            if (dislikedCategoryIds.length > 0) {
-                const dislikedIds = dislikedCategoryIds.join(',');
-                fallbackProducts = await allQuery(`
-                    SELECT p.*, c.name as category_name
-                    FROM products p
-                    LEFT JOIN categories c ON p.category_id = c.id
-                    WHERE p.stock > 0
-                      AND (p.category_id IS NULL OR p.category_id NOT IN (${dislikedIds}))
-                      AND p.id NOT IN (${existingProductIds.length > 0 ? existingProductIds.join(',') : '0'})
-                    ORDER BY p.created_at DESC
-                    LIMIT ?
-                `, [remainingLimit]);
-            } else {
-                fallbackProducts = await allQuery(`
-                    SELECT p.*, c.name as category_name
-                    FROM products p
-                    LEFT JOIN categories c ON p.category_id = c.id
-                    WHERE p.stock > 0
-                      AND p.id NOT IN (${existingProductIds.length > 0 ? existingProductIds.join(',') : '0'})
-                    ORDER BY p.created_at DESC
-                    LIMIT ?
-                `, [remainingLimit]);
-            }
-            
-            recommendedProducts = [...recommendedProducts, ...fallbackProducts];
+        } else {
+            recommendedProducts = [];
         }
 
         res.json({

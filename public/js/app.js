@@ -82,6 +82,10 @@ function showPage(page) {
 
 function showModal(modal) {
     document.getElementById(`${modal}-modal`).style.display = 'flex';
+    
+    if (modal === 'add-category') {
+        clearCategoryForm();
+    }
 }
 
 function hideModal(modal) {
@@ -348,7 +352,7 @@ async function viewProduct(productId) {
         
         showModal('product');
         
-        if (currentUser && product.category_id) {
+        if (currentUser && product.category_id && currentShopTab !== 'recommended') {
             startViewTimer();
         } else {
             document.getElementById('view-timer-notice').style.display = 'none';
@@ -1460,8 +1464,8 @@ function renderRecommendedProducts(products) {
     }
     
     container.innerHTML = products.map(product => `
-        <div class="product-card" onclick="event.stopPropagation(); viewProduct(${product.id})">
-            <button class="dislike-btn recommendation-only" onclick="event.stopPropagation(); markDislike(${product.id}, ${product.category_id})" title="不感兴趣">✕</button>
+        <div class="product-card recommended-product-card" onclick="event.stopPropagation(); viewProduct(${product.id})">
+            ${product.category_id ? `<button class="dislike-btn recommendation-only" onclick="event.stopPropagation(); markDislike(${product.id}, ${product.category_id})" title="不感兴趣">✕</button>` : ''}
             <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
                  alt="${product.name}" class="product-image">
             <div class="product-content">

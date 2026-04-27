@@ -1283,8 +1283,13 @@ body {
     transform: scale(1.1);
 }
 
-.dislike-btn.recommendation-only {
-    opacity: 1;
+.products-grid .product-card.recommended-product-card .dislike-btn.recommendation-only {
+    opacity: 1 !important;
+    display: flex !important;
+}
+
+.product-card.recommended-product-card {
+    position: relative;
 }
 
 select {
