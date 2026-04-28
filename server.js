@@ -131,17 +131,297 @@ app.post('/api/logout', (req, res) => {
 
 app.get('/api/user', isAuthenticated, async (req, res) => {
     try {
-        const user = await getQuery('SELECT id, username, balance, is_admin FROM users WHERE id = ?', [req.session.userId]);
+        const user = await getQuery(`
+            SELECT u.id, u.username, u.balance, u.is_admin, u.theme_id,
+                   t.name as theme_name, t.display_name as theme_display_name
+            FROM users u
+            LEFT JOIN themes t ON u.theme_id = t.id
+            WHERE u.id = ?
+        `, [req.session.userId]);
         if (user) {
             res.json({
-                ...user,
-                is_admin: user.is_admin === 1
+                id: user.id,
+                username: user.username,
+                balance: user.balance,
+                is_admin: user.is_admin === 1,
+                theme_id: user.theme_id,
+                theme_name: user.theme_name,
+                theme_display_name: user.theme_display_name
             });
         } else {
             res.status(404).json({ error: '用户不存在' });
         }
     } catch (error) {
         res.status(500).json({ error: '获取用户信息失败' });
+    }
+});
+
+app.get('/api/themes', async (req, res) => {
+    try {
+        const themes = await allQuery(`
+            SELECT id, name, display_name, description,
+                   primary_color, secondary_color, accent_color,
+                   background_color, text_color, card_background,
+                   is_default
+            FROM themes
+            WHERE is_enabled = 1
+            ORDER BY is_default DESC, id ASC
+        `);
+        res.json(themes);
+    } catch (error) {
+        res.status(500).json({ error: '获取主题列表失败' });
+    }
+});
+
+app.get('/api/themes/default', async (req, res) => {
+    try {
+        const theme = await getQuery(`
+            SELECT id, name, display_name, description,
+                   primary_color, secondary_color, accent_color,
+                   background_color, text_color, card_background,
+                   is_default
+            FROM themes
+            WHERE is_default = 1
+        `);
+        if (theme) {
+            res.json(theme);
+        } else {
+            const fallbackTheme = await getQuery(`
+                SELECT id, name, display_name, description,
+                       primary_color, secondary_color, accent_color,
+                       background_color, text_color, card_background,
+                       is_default
+                FROM themes
+                WHERE is_enabled = 1
+                ORDER BY id ASC
+                LIMIT 1
+            `);
+            res.json(fallbackTheme || {
+                id: 1,
+                name: 'default',
+                display_name: '默认主题',
+                primary_color: '#667eea',
+                secondary_color: '#764ba2',
+                accent_color: '#e74c3c',
+                background_color: '#f5f7fa',
+                text_color: '#333333',
+                card_background: '#ffffff',
+                is_default: 1
+            });
+        }
+    } catch (error) {
+        res.status(500).json({ error: '获取默认主题失败' });
+    }
+});
+
+app.put('/api/user/theme', isAuthenticated, async (req, res) => {
+    try {
+        const { theme_id } = req.body;
+        
+        if (theme_id === null || theme_id === undefined) {
+            await runQuery('UPDATE users SET theme_id = NULL WHERE id = ?', [req.session.userId]);
+            res.json({ success: true, message: '已重置为默认主题' });
+            return;
+        }
+        
+        const theme = await getQuery(`
+            SELECT id FROM themes WHERE id = ? AND is_enabled = 1
+        `, [theme_id]);
+        
+        if (!theme) {
+            return res.status(404).json({ error: '主题不存在或已禁用' });
+        }
+        
+        await runQuery('UPDATE users SET theme_id = ? WHERE id = ?', [theme_id, req.session.userId]);
+        res.json({ success: true, message: '主题已更新' });
+    } catch (error) {
+        res.status(500).json({ error: '更新主题失败' });
+    }
+});
+
+app.get('/api/user/theme', isAuthenticated, async (req, res) => {
+    try {
+        const user = await getQuery(`
+            SELECT u.theme_id, t.name as theme_name
+            FROM users u
+            LEFT JOIN themes t ON u.theme_id = t.id
+            WHERE u.id = ?
+        `, [req.session.userId]);
+        
+        if (!user) {
+            return res.status(404).json({ error: '用户不存在' });
+        }
+        
+        if (user.theme_id && user.theme_name) {
+            const theme = await getQuery(`
+                SELECT id, name, display_name, description,
+                       primary_color, secondary_color, accent_color,
+                       background_color, text_color, card_background,
+                       is_default
+                FROM themes
+                WHERE id = ? AND is_enabled = 1
+            `, [user.theme_id]);
+            if (theme) {
+                res.json(theme);
+                return;
+            }
+        }
+        
+        const defaultTheme = await getQuery(`
+            SELECT id, name, display_name, description,
+                   primary_color, secondary_color, accent_color,
+                   background_color, text_color, card_background,
+                   is_default
+            FROM themes
+            WHERE is_default = 1
+        `);
+        res.json(defaultTheme || {
+            id: 1,
+            name: 'default',
+            display_name: '默认主题',
+            primary_color: '#667eea',
+            secondary_color: '#764ba2',
+            accent_color: '#e74c3c',
+            background_color: '#f5f7fa',
+            text_color: '#333333',
+            card_background: '#ffffff',
+            is_default: 1
+        });
+    } catch (error) {
+        res.status(500).json({ error: '获取用户主题失败' });
+    }
+});
+
+app.get('/api/admin/themes', isAdmin, async (req, res) => {
+    try {
+        const themes = await allQuery(`
+            SELECT id, name, display_name, description,
+                   primary_color, secondary_color, accent_color,
+                   background_color, text_color, card_background,
+                   is_enabled, is_default, created_at
+            FROM themes
+            ORDER BY is_default DESC, id ASC
+        `);
+        res.json(themes);
+    } catch (error) {
+        res.status(500).json({ error: '获取主题列表失败' });
+    }
+});
+
+app.put('/api/admin/themes/:id', isAdmin, async (req, res) => {
+    const { 
+        display_name, description, primary_color, secondary_color, 
+        accent_color, background_color, text_color, card_background 
+    } = req.body;
+    const themeId = req.params.id;
+
+    try {
+        const existingTheme = await getQuery('SELECT * FROM themes WHERE id = ?', [themeId]);
+        if (!existingTheme) {
+            return res.status(404).json({ error: '主题不存在' });
+        }
+
+        await runQuery(`
+            UPDATE themes 
+            SET display_name = ?, description = ?, primary_color = ?, 
+                secondary_color = ?, accent_color = ?, background_color = ?, 
+                text_color = ?, card_background = ?
+            WHERE id = ?
+        `, [
+            display_name || existingTheme.display_name,
+            description !== undefined ? description : existingTheme.description,
+            primary_color || existingTheme.primary_color,
+            secondary_color || existingTheme.secondary_color,
+            accent_color || existingTheme.accent_color,
+            background_color || existingTheme.background_color,
+            text_color || existingTheme.text_color,
+            card_background || existingTheme.card_background,
+            themeId
+        ]);
+
+        res.json({ success: true, message: '主题已更新' });
+    } catch (error) {
+        res.status(500).json({ error: '更新主题失败' });
+    }
+});
+
+app.put('/api/admin/themes/:id/toggle', isAdmin, async (req, res) => {
+    const themeId = req.params.id;
+
+    try {
+        const theme = await getQuery('SELECT * FROM themes WHERE id = ?', [themeId]);
+        if (!theme) {
+            return res.status(404).json({ error: '主题不存在' });
+        }
+
+        if (theme.is_default === 1 && theme.is_enabled === 1) {
+            return res.status(400).json({ error: '默认主题不能禁用' });
+        }
+
+        const newStatus = theme.is_enabled === 1 ? 0 : 1;
+        await runQuery('UPDATE themes SET is_enabled = ? WHERE id = ?', [newStatus, themeId]);
+
+        res.json({ 
+            success: true, 
+            message: newStatus === 1 ? '主题已启用' : '主题已禁用',
+            is_enabled: newStatus === 1
+        });
+    } catch (error) {
+        res.status(500).json({ error: '操作失败' });
+    }
+});
+
+app.put('/api/admin/themes/:id/default', isAdmin, async (req, res) => {
+    const themeId = req.params.id;
+
+    try {
+        const theme = await getQuery('SELECT * FROM themes WHERE id = ? AND is_enabled = 1', [themeId]);
+        if (!theme) {
+            return res.status(404).json({ error: '主题不存在或已禁用' });
+        }
+
+        await runQuery('UPDATE themes SET is_default = 0 WHERE is_default = 1');
+        await runQuery('UPDATE themes SET is_default = 1 WHERE id = ?', [themeId]);
+
+        res.json({ success: true, message: '已设置为默认主题' });
+    } catch (error) {
+        res.status(500).json({ error: '设置默认主题失败' });
+    }
+});
+
+app.post('/api/admin/themes', isAdmin, async (req, res) => {
+    const { 
+        display_name, description, primary_color, secondary_color, 
+        accent_color, background_color, text_color, card_background 
+    } = req.body;
+
+    if (!display_name) {
+        return res.status(400).json({ error: '主题名称是必填项' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO themes (name, display_name, description, 
+                primary_color, secondary_color, accent_color, 
+                background_color, text_color, card_background, 
+                is_enabled, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+        `, [
+            'theme-' + Date.now(),
+            display_name,
+            description || '',
+            primary_color || '#667eea',
+            secondary_color || '#764ba2',
+            accent_color || '#e74c3c',
+            background_color || '#f5f7fa',
+            text_color || '#333333',
+            card_background || '#ffffff'
+        ]);
+
+        res.json({ success: true, message: '主题已创建', id: result.lastID });
+    } catch (error) {
+        console.error('Create theme error:', error);
+        res.status(500).json({ error: '创建主题失败' });
     }
 });
 

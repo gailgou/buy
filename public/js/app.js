@@ -6,8 +6,13 @@ let selectedInStockItems = new Set();
 let selectedOutOfStockItems = new Set();
 let pendingCartCheckout = { itemIds: [], totalPrice: 0, details: [] };
 let currentCartTab = 'inStock';
+let currentTheme = null;
+let availableThemes = [];
+let editingTheme = null;
+let originalTheme = null;
 
 document.addEventListener('DOMContentLoaded', () => {
+    initTheme();
     checkAuth();
     loadProducts();
     loadCart();
@@ -19,6 +24,104 @@ function setupEventListeners() {
     document.getElementById('register-form').addEventListener('submit', handleRegister);
     document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
     document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('edit-theme-form').addEventListener('submit', handleEditTheme);
+    
+    setupColorInputSync('primary');
+    setupColorInputSync('secondary');
+    setupColorInputSync('accent');
+    setupColorInputSync('bg');
+    setupColorInputSync('text');
+    setupColorInputSync('card');
+}
+
+function setupColorInputSync(type) {
+    const colorPicker = document.getElementById(`edit-theme-${type}-color`);
+    const textInput = document.getElementById(`edit-theme-${type}-color-text`);
+    
+    if (colorPicker && textInput) {
+        colorPicker.addEventListener('input', (e) => {
+            textInput.value = e.target.value;
+            previewThemeEdit();
+        });
+        
+        textInput.addEventListener('input', (e) => {
+            if (/^#[0-9A-Fa-f]{6}$/.test(e.target.value)) {
+                colorPicker.value = e.target.value;
+                previewThemeEdit();
+            }
+        });
+    }
+}
+
+async function initTheme() {
+    try {
+        let theme = null;
+        
+        try {
+            const response = await fetch('/api/user/theme');
+            if (response.ok) {
+                theme = await response.json();
+            }
+        } catch (e) {
+        }
+        
+        if (!theme) {
+            const defaultResponse = await fetch('/api/themes/default');
+            if (defaultResponse.ok) {
+                theme = await defaultResponse.json();
+            }
+        }
+        
+        if (theme) {
+            applyTheme(theme);
+            currentTheme = theme;
+        }
+    } catch (error) {
+        console.error('Init theme error:', error);
+    }
+}
+
+function applyTheme(theme) {
+    const root = document.documentElement;
+    
+    root.style.setProperty('--theme-primary', theme.primary_color);
+    root.style.setProperty('--theme-secondary', theme.secondary_color);
+    root.style.setProperty('--theme-accent', theme.accent_color);
+    root.style.setProperty('--theme-bg', theme.background_color);
+    root.style.setProperty('--theme-text', theme.text_color);
+    root.style.setProperty('--theme-card', theme.card_background);
+    root.style.setProperty('--theme-gradient', `linear-gradient(135deg, ${theme.primary_color} 0%, ${theme.secondary_color} 100%)`);
+    
+    const isDark = theme.name === 'dark' || 
+                   theme.background_color === '#1a1a2e' ||
+                   (parseInt(theme.background_color.replace('#', ''), 16) < 0x444444);
+    
+    if (isDark) {
+        root.style.setProperty('--theme-text-secondary', '#a0a0a0');
+        root.style.setProperty('--theme-border', '#2d3a4f');
+        root.style.setProperty('--theme-input-bg', '#0f172a');
+        root.style.setProperty('--theme-shadow', 'rgba(0, 0, 0, 0.3)');
+        root.style.setProperty('--theme-shadow-hover', 'rgba(0, 0, 0, 0.5)');
+    } else {
+        root.style.setProperty('--theme-text-secondary', '#666666');
+        root.style.setProperty('--theme-border', '#e9ecef');
+        root.style.setProperty('--theme-input-bg', '#ffffff');
+        root.style.setProperty('--theme-shadow', 'rgba(0, 0, 0, 0.1)');
+        root.style.setProperty('--theme-shadow-hover', 'rgba(0, 0, 0, 0.15)');
+    }
+    
+    currentTheme = theme;
+}
+
+function createThemePreviewHTML(theme) {
+    return `
+        <div class="theme-preview">
+            <div class="theme-preview-gradient" style="background: linear-gradient(135deg, ${theme.primary_color} 0%, ${theme.secondary_color} 100%);"></div>
+            <div class="theme-preview-bg" style="background-color: ${theme.background_color};"></div>
+            <div class="theme-preview-card" style="background-color: ${theme.card_background};"></div>
+            <div class="theme-preview-accent" style="background-color: ${theme.accent_color};"></div>
+        </div>
+    `;
 }
 
 async function checkAuth() {
@@ -57,19 +160,6 @@ function setLoggedInUser(user) {
     }
 }
 
-function showPage(page) {
-    document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
-    
-    if (page === 'shop') {
-        loadProducts();
-    } else if (page === 'orders') {
-        loadOrders();
-    } else if (page === 'admin') {
-        loadAdminProducts();
-    }
-}
-
 function showModal(modal) {
     document.getElementById(`${modal}-modal`).style.display = 'flex';
 }
@@ -77,6 +167,12 @@ function showModal(modal) {
 function hideModal(modal) {
     document.getElementById(`${modal}-modal`).style.display = 'none';
     clearErrors();
+    
+    if (modal === 'edit-theme' && originalTheme) {
+        applyTheme(originalTheme);
+        originalTheme = null;
+        editingTheme = null;
+    }
 }
 
 function clearErrors() {
@@ -1147,7 +1243,10 @@ async function quickAddToCart(productId) {
 
 function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
-    document.getElementById(`${page}-page`).style.display = 'block';
+    const pageElement = document.getElementById(`${page}-page`);
+    if (pageElement) {
+        pageElement.style.display = 'block';
+    }
     
     if (page === 'shop') {
         loadProducts();
@@ -1157,5 +1256,291 @@ function showPage(page) {
         loadAdminProducts();
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'settings') {
+        loadThemes();
+    } else if (page === 'admin-themes') {
+        loadAdminThemes();
+    }
+}
+
+async function loadThemes() {
+    try {
+        const response = await fetch('/api/themes');
+        if (response.ok) {
+            availableThemes = await response.json();
+            renderThemes();
+        }
+    } catch (error) {
+        console.error('Load themes error:', error);
+    }
+}
+
+function renderThemes() {
+    const container = document.getElementById('themes-container');
+    if (!container) return;
+    
+    const currentThemeId = currentTheme ? currentTheme.id : null;
+    
+    container.innerHTML = availableThemes.map(theme => {
+        const isSelected = currentThemeId === theme.id;
+        const isDefault = theme.is_default === 1;
+        
+        let badgeHtml = '';
+        if (isSelected) {
+            badgeHtml = '<span class="theme-badge selected">当前使用</span>';
+        } else if (isDefault) {
+            badgeHtml = '<span class="theme-badge default">默认主题</span>';
+        }
+        
+        return `
+            <div class="theme-card ${isSelected ? 'selected' : ''}" onclick="selectTheme(${theme.id})">
+                ${createThemePreviewHTML(theme)}
+                <div class="theme-name">${theme.display_name}</div>
+                <div class="theme-desc">${theme.description || ''}</div>
+                ${badgeHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+async function selectTheme(themeId) {
+    try {
+        const theme = availableThemes.find(t => t.id === themeId);
+        if (!theme) return;
+        
+        applyTheme(theme);
+        
+        const response = await fetch('/api/user/theme', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ theme_id: themeId })
+        });
+        
+        if (response.ok) {
+            showToast(`已切换到 ${theme.display_name}`);
+            renderThemes();
+        } else {
+            const data = await response.json();
+            showToast(data.error || '切换主题失败');
+        }
+    } catch (error) {
+        showToast('切换主题失败，请重试');
+    }
+}
+
+async function loadAdminThemes() {
+    try {
+        const response = await fetch('/api/admin/themes');
+        if (response.ok) {
+            availableThemes = await response.json();
+            renderAdminThemes();
+        }
+    } catch (error) {
+        console.error('Load admin themes error:', error);
+    }
+}
+
+function renderAdminThemes() {
+    const container = document.getElementById('admin-themes-container');
+    if (!container) return;
+    
+    container.innerHTML = availableThemes.map(theme => {
+        const isDefault = theme.is_default === 1;
+        const isEnabled = theme.is_enabled === 1;
+        
+        let statusBadge = '';
+        if (isDefault) {
+            statusBadge = '<span class="theme-badge default">默认主题</span>';
+        } else if (!isEnabled) {
+            statusBadge = '<span class="theme-badge" style="background: rgba(231, 76, 60, 0.15); color: #e74c3c;">已禁用</span>';
+        }
+        
+        const toggleBtnText = isEnabled ? '禁用' : '启用';
+        
+        return `
+            <div class="theme-card admin-theme-card ${!isEnabled ? 'disabled' : ''}">
+                <div class="admin-theme-header">
+                    <div class="admin-theme-info">
+                        ${createThemePreviewHTML(theme)}
+                        <div class="theme-name">${theme.display_name} ${statusBadge}</div>
+                        <div class="theme-desc">${theme.description || '无描述'}</div>
+                        <div class="theme-desc" style="margin-top: 8px; font-family: monospace; font-size: 12px;">
+                            Primary: ${theme.primary_color} | Secondary: ${theme.secondary_color} | Accent: ${theme.accent_color}
+                            <br>
+                            Background: ${theme.background_color} | Text: ${theme.text_color} | Card: ${theme.card_background}
+                        </div>
+                    </div>
+                    <div class="admin-theme-actions">
+                        <button class="btn btn-secondary btn-small" onclick="editTheme(${theme.id})">编辑</button>
+                        ${!isDefault ? `
+                            <button class="btn btn-secondary btn-small" onclick="toggleTheme(${theme.id}, ${isEnabled})">${toggleBtnText}</button>
+                        ` : ''}
+                        ${!isDefault ? `
+                            <button class="btn btn-primary btn-small" onclick="setDefaultTheme(${theme.id})">设为默认</button>
+                        ` : ''}
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function createNewTheme() {
+    originalTheme = { ...currentTheme };
+    editingTheme = null;
+    
+    document.getElementById('edit-theme-title').textContent = '新增主题';
+    document.getElementById('edit-theme-id').value = '0';
+    document.getElementById('edit-theme-display-name').value = '';
+    document.getElementById('edit-theme-description').value = '';
+    
+    const defaultColors = {
+        'primary-color': '#667eea',
+        'secondary-color': '#764ba2',
+        'accent-color': '#e74c3c',
+        'bg-color': '#f5f7fa',
+        'text-color': '#333333',
+        'card-color': '#ffffff'
+    };
+    
+    Object.entries(defaultColors).forEach(([id, value]) => {
+        const colorPicker = document.getElementById(`edit-theme-${id}`);
+        const textInput = document.getElementById(`edit-theme-${id}-text`);
+        if (colorPicker) colorPicker.value = value;
+        if (textInput) textInput.value = value;
+    });
+    
+    showModal('edit-theme');
+}
+
+function editTheme(themeId) {
+    const theme = availableThemes.find(t => t.id === themeId);
+    if (!theme) return;
+    
+    originalTheme = { ...currentTheme };
+    editingTheme = theme;
+    
+    document.getElementById('edit-theme-title').textContent = '编辑主题';
+    document.getElementById('edit-theme-id').value = theme.id;
+    document.getElementById('edit-theme-display-name').value = theme.display_name;
+    document.getElementById('edit-theme-description').value = theme.description || '';
+    
+    const colorFields = [
+        { id: 'primary-color', value: theme.primary_color },
+        { id: 'secondary-color', value: theme.secondary_color },
+        { id: 'accent-color', value: theme.accent_color },
+        { id: 'bg-color', value: theme.background_color },
+        { id: 'text-color', value: theme.text_color },
+        { id: 'card-color', value: theme.card_background }
+    ];
+    
+    colorFields.forEach(field => {
+        const colorPicker = document.getElementById(`edit-theme-${field.id}`);
+        const textInput = document.getElementById(`edit-theme-${field.id}-text`);
+        if (colorPicker) colorPicker.value = field.value;
+        if (textInput) textInput.value = field.value;
+    });
+    
+    showModal('edit-theme');
+}
+
+function previewThemeEdit() {
+    const previewTheme = {
+        id: 0,
+        name: 'preview',
+        primary_color: document.getElementById('edit-theme-primary-color').value,
+        secondary_color: document.getElementById('edit-theme-secondary-color').value,
+        accent_color: document.getElementById('edit-theme-accent-color').value,
+        background_color: document.getElementById('edit-theme-bg-color').value,
+        text_color: document.getElementById('edit-theme-text-color').value,
+        card_background: document.getElementById('edit-theme-card-color').value
+    };
+    
+    applyTheme(previewTheme);
+    showToast('已应用预览，关闭模态框将恢复原主题');
+}
+
+async function handleEditTheme(e) {
+    e.preventDefault();
+    
+    const themeId = parseInt(document.getElementById('edit-theme-id').value);
+    const isNew = themeId === 0;
+    
+    const themeData = {
+        display_name: document.getElementById('edit-theme-display-name').value,
+        description: document.getElementById('edit-theme-description').value,
+        primary_color: document.getElementById('edit-theme-primary-color').value,
+        secondary_color: document.getElementById('edit-theme-secondary-color').value,
+        accent_color: document.getElementById('edit-theme-accent-color').value,
+        background_color: document.getElementById('edit-theme-bg-color').value,
+        text_color: document.getElementById('edit-theme-text-color').value,
+        card_background: document.getElementById('edit-theme-card-color').value
+    };
+    
+    try {
+        const url = isNew ? '/api/admin/themes' : `/api/admin/themes/${themeId}`;
+        const method = isNew ? 'POST' : 'PUT';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(themeData)
+        });
+        
+        if (response.ok) {
+            document.getElementById('edit-theme-modal').style.display = 'none';
+            clearErrors();
+            originalTheme = null;
+            editingTheme = null;
+            
+            await initTheme();
+            loadAdminThemes();
+            showToast(isNew ? '主题已创建' : '主题已更新');
+        } else {
+            const data = await response.json();
+            showError('edit-theme-error', data.error || (isNew ? '创建失败' : '更新失败'));
+        }
+    } catch (error) {
+        showError('edit-theme-error', isNew ? '创建失败，请重试' : '更新失败，请重试');
+    }
+}
+
+async function toggleTheme(themeId, isEnabled) {
+    try {
+        const response = await fetch(`/api/admin/themes/${themeId}/toggle`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            loadAdminThemes();
+            showToast(data.message);
+        } else {
+            const data = await response.json();
+            showToast(data.error || '操作失败');
+        }
+    } catch (error) {
+        showToast('操作失败，请重试');
+    }
+}
+
+async function setDefaultTheme(themeId) {
+    try {
+        const response = await fetch(`/api/admin/themes/${themeId}/default`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' }
+        });
+        
+        if (response.ok) {
+            const data = await response.json();
+            loadAdminThemes();
+            showToast(data.message);
+        } else {
+            const data = await response.json();
+            showToast(data.error || '设置失败');
+        }
+    } catch (error) {
+        showToast('设置失败，请重试');
     }
 }
