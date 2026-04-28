@@ -85,6 +85,117 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS themes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      display_name TEXT NOT NULL,
+      description TEXT,
+      primary_color TEXT NOT NULL,
+      secondary_color TEXT NOT NULL,
+      accent_color TEXT NOT NULL,
+      background_color TEXT NOT NULL,
+      text_color TEXT NOT NULL,
+      card_background TEXT NOT NULL,
+      is_enabled INTEGER DEFAULT 1,
+      is_default INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const userTableCheck = await getQuery(`
+    SELECT name FROM pragma_table_info('users') WHERE name = 'theme_id'
+  `);
+  if (!userTableCheck) {
+    await runQuery(`
+      ALTER TABLE users ADD COLUMN theme_id INTEGER REFERENCES themes(id)
+    `);
+  }
+
+  const defaultThemeCheck = await getQuery('SELECT COUNT(*) as count FROM themes');
+  if (defaultThemeCheck.count === 0) {
+    const defaultThemes = [
+      {
+        name: 'default',
+        display_name: '默认主题',
+        description: '系统默认的渐变紫色主题',
+        primary_color: '#667eea',
+        secondary_color: '#764ba2',
+        accent_color: '#e74c3c',
+        background_color: '#f5f7fa',
+        text_color: '#333333',
+        card_background: '#ffffff',
+        is_default: 1
+      },
+      {
+        name: 'dark',
+        display_name: '暗黑模式',
+        description: '深色护眼主题，适合夜间使用',
+        primary_color: '#4a9eff',
+        secondary_color: '#2d8aff',
+        accent_color: '#ff6b6b',
+        background_color: '#1a1a2e',
+        text_color: '#e0e0e0',
+        card_background: '#16213e',
+        is_default: 0
+      },
+      {
+        name: 'blue',
+        display_name: '蓝色主题',
+        description: '清新的海洋蓝色风格',
+        primary_color: '#00b4d8',
+        secondary_color: '#0077b6',
+        accent_color: '#e63946',
+        background_color: '#f1faee',
+        text_color: '#1d3557',
+        card_background: '#ffffff',
+        is_default: 0
+      },
+      {
+        name: 'orange',
+        display_name: '橙色主题',
+        description: '温暖活力的橙色风格',
+        primary_color: '#ff7e5f',
+        secondary_color: '#feb47b',
+        accent_color: '#27ae60',
+        background_color: '#fef9f5',
+        text_color: '#333333',
+        card_background: '#ffffff',
+        is_default: 0
+      },
+      {
+        name: 'green',
+        display_name: '绿色主题',
+        description: '自然清新的绿色风格',
+        primary_color: '#2ecc71',
+        secondary_color: '#27ae60',
+        accent_color: '#e74c3c',
+        background_color: '#e8f5e9',
+        text_color: '#1b5e20',
+        card_background: '#ffffff',
+        is_default: 0
+      }
+    ];
+
+    for (const theme of defaultThemes) {
+      await runQuery(`
+        INSERT INTO themes (name, display_name, description, primary_color, secondary_color, accent_color, background_color, text_color, card_background, is_enabled, is_default)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+      `, [
+        theme.name,
+        theme.display_name,
+        theme.description,
+        theme.primary_color,
+        theme.secondary_color,
+        theme.accent_color,
+        theme.background_color,
+        theme.text_color,
+        theme.card_background,
+        theme.is_default
+      ]);
+    }
+  }
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
