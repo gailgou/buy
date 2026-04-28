@@ -1145,6 +1145,8 @@ async function quickAddToCart(productId) {
     }
 }
 
+let imageSearchInitialized = false;
+
 function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     document.getElementById(`${page}-page`).style.display = 'block';
@@ -1159,7 +1161,10 @@ function showPage(page) {
     } else if (page === 'cart') {
         loadCart();
     } else if (page === 'image-search') {
-        initImageSearchPage();
+        if (!imageSearchInitialized) {
+            initImageSearchPage();
+            imageSearchInitialized = true;
+        }
     }
 }
 
@@ -1168,8 +1173,10 @@ function initImageSearchPage() {
     const fileInput = document.getElementById('search-image-input');
     
     if (uploadArea) {
-        uploadArea.addEventListener('click', () => {
-            fileInput.click();
+        uploadArea.addEventListener('click', (e) => {
+            if (e.target.tagName !== 'BUTTON') {
+                fileInput.click();
+            }
         });
         
         uploadArea.addEventListener('dragover', (e) => {
@@ -1220,6 +1227,8 @@ function handleSearchImageSelect(file) {
         document.getElementById('search-preview').style.display = 'block';
         document.getElementById('search-results').style.display = 'none';
         document.getElementById('search-empty').style.display = 'none';
+        
+        performImageSearch();
     };
     reader.readAsDataURL(file);
 }
@@ -1246,7 +1255,6 @@ async function performImageSearch() {
     document.getElementById('search-loading').style.display = 'block';
     document.getElementById('search-results').style.display = 'none';
     document.getElementById('search-empty').style.display = 'none';
-    document.getElementById('search-btn').disabled = true;
     
     const formData = new FormData();
     formData.append('image', file);
@@ -1260,7 +1268,6 @@ async function performImageSearch() {
         const data = await response.json();
         
         document.getElementById('search-loading').style.display = 'none';
-        document.getElementById('search-btn').disabled = false;
         
         if (response.ok) {
             if (data.results && data.results.length > 0) {
@@ -1276,7 +1283,6 @@ async function performImageSearch() {
         }
     } catch (error) {
         document.getElementById('search-loading').style.display = 'none';
-        document.getElementById('search-btn').disabled = false;
         showToast('搜索失败，请重试');
     }
 }
@@ -1380,25 +1386,6 @@ async function saveAdminConfigs() {
         showToast('配置保存成功');
     } catch (error) {
         showToast('保存配置失败，请重试');
-    }
-}
-
-async function regenerateFeatures() {
-    if (!confirm('确定要重新生成所有商品的特征向量吗？')) return;
-    
-    try {
-        const response = await fetch('/api/admin/regenerate-features', {
-            method: 'POST'
-        });
-        
-        if (response.ok) {
-            showToast('特征向量重新生成成功');
-        } else {
-            const data = await response.json();
-            showToast(data.error || '重新生成失败');
-        }
-    } catch (error) {
-        showToast('重新生成失败，请重试');
     }
 }
 
