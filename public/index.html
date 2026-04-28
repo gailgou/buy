@@ -38,11 +38,32 @@
 
     <div class="container">
         <div id="shop-page" class="page">
-            <h2 class="page-title">精选商品</h2>
-            <div id="guest-notice" class="notice" style="display: none;">
-                <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
+            <div class="shop-layout">
+                <div class="category-sidebar" id="category-sidebar">
+                    <h3 class="sidebar-title">商品分类</h3>
+                    <div class="category-search">
+                        <input type="text" id="category-search-input" placeholder="搜索分类..." oninput="searchCategories(this.value)">
+                    </div>
+                    <div class="category-tree" id="category-tree">
+                    </div>
+                </div>
+                <div class="shop-main">
+                    <div class="shop-header">
+                        <h2 class="page-title" id="current-category-title">全部商品</h2>
+                        <div class="filter-actions">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="include-subcategories" onchange="toggleIncludeSubcategories()">
+                                包含子分类商品
+                            </label>
+                            <button class="btn btn-secondary btn-small" onclick="resetCategoryFilter()">显示全部</button>
+                        </div>
+                    </div>
+                    <div id="guest-notice" class="notice" style="display: none;">
+                        <span>💡 您当前以游客身份浏览，登录后可以购买商品</span>
+                    </div>
+                    <div id="products-grid" class="products-grid"></div>
+                </div>
             </div>
-            <div id="products-grid" class="products-grid"></div>
         </div>
 
         <div id="orders-page" class="page" style="display: none;">
@@ -85,11 +106,79 @@
         </div>
 
         <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+            <div class="admin-tabs">
+                <button class="admin-tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('categories')">分类管理</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('associations')">分类关联</button>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+            
+            <div id="admin-products-section" class="admin-section">
+                <div class="section-header">
+                    <h2 class="page-title">商品管理</h2>
+                    <div class="admin-actions">
+                        <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                    </div>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+
+            <div id="admin-categories-section" class="admin-section" style="display: none;">
+                <div class="section-header">
+                    <h2 class="page-title">分类管理</h2>
+                    <div class="admin-actions">
+                        <button class="btn btn-primary" onclick="showModal('add-category')">新建分类</button>
+                    </div>
+                </div>
+                <div class="category-management">
+                    <div class="category-filter-bar">
+                        <input type="text" id="admin-category-search" placeholder="搜索分类..." oninput="filterAdminCategories(this.value)">
+                        <select id="admin-category-visibility" onchange="filterAdminCategoriesByVisibility(this.value)">
+                            <option value="">全部状态</option>
+                            <option value="1">显示</option>
+                            <option value="0">隐藏</option>
+                        </select>
+                    </div>
+                    <div class="category-list-container" id="admin-category-list">
+                    </div>
+                </div>
+            </div>
+
+            <div id="admin-associations-section" class="admin-section" style="display: none;">
+                <div class="section-header">
+                    <h2 class="page-title">商品分类关联</h2>
+                </div>
+                <div class="association-layout">
+                    <div class="association-panel">
+                        <h4 class="panel-title">选择分类</h4>
+                        <div class="category-selector" id="association-category-selector">
+                        </div>
+                    </div>
+                    <div class="association-panel">
+                        <h4 class="panel-title">未关联商品</h4>
+                        <div class="product-list-header">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="select-all-unassociated" onchange="toggleSelectAllUnassociated()">
+                                全选
+                            </label>
+                            <button class="btn btn-primary btn-small" onclick="batchAssociateToCategory()">批量关联</button>
+                        </div>
+                        <div class="product-list" id="unassociated-products-list">
+                        </div>
+                    </div>
+                    <div class="association-panel">
+                        <h4 class="panel-title">已关联商品</h4>
+                        <div class="product-list-header">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="select-all-associated" onchange="toggleSelectAllAssociated()">
+                                全选
+                            </label>
+                            <button class="btn btn-danger btn-small" onclick="batchRemoveAssociation()">批量移除</button>
+                        </div>
+                        <div class="product-list" id="associated-products-list">
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -304,6 +393,52 @@
                 <div id="product-error" class="error-msg" style="display: none;"></div>
                 <button type="submit" class="btn btn-primary btn-block">保存商品</button>
             </form>
+        </div>
+    </div>
+
+    <div id="add-category-modal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <span class="close-modal" onclick="hideModal('add-category')">&times;</span>
+            <h3 id="add-category-title">新建分类</h3>
+            <form id="add-category-form" class="form">
+                <input type="hidden" id="edit-category-id">
+                <div class="form-group">
+                    <label>分类名称 *</label>
+                    <input type="text" id="category-name" required placeholder="请输入分类名称">
+                </div>
+                <div class="form-group">
+                    <label>父级分类</label>
+                    <select id="category-parent-id">
+                        <option value="0">无（一级分类）</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>排序</label>
+                        <input type="number" id="category-sort-order" min="0" value="0" placeholder="数字越小越靠前">
+                    </div>
+                    <div class="form-group">
+                        <label>显示状态</label>
+                        <select id="category-is-visible">
+                            <option value="1">显示</option>
+                            <option value="0">隐藏</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="category-error" class="error-msg" style="display: none;"></div>
+                <button type="submit" class="btn btn-primary btn-block">保存分类</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="confirm-delete-category-modal" class="modal" style="display: none;">
+        <div class="modal-content modal-small">
+            <h3>确认删除</h3>
+            <p id="delete-category-message">确定要删除这个分类吗？</p>
+            <div class="modal-actions">
+                <button class="btn btn-secondary" onclick="hideModal('confirm-delete-category')">取消</button>
+                <button class="btn btn-danger" id="confirm-delete-category-btn" onclick="confirmDeleteCategory()">确认删除</button>
+            </div>
         </div>
     </div>
 
