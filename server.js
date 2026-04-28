@@ -6,6 +6,18 @@ const path = require('path');
 const multer = require('multer');
 const fs = require('fs');
 const { runQuery, getQuery, allQuery } = require('./database');
+const { 
+    generateFeaturesForAllProducts, 
+    extractImageFeatures, 
+    searchSimilarProducts, 
+    saveSearchRecord,
+    getSystemConfig,
+    setSystemConfig,
+    getAllConfigs,
+    getSearchRecords,
+    saveProductFeatures,
+    generateFeatureVector
+} = require('./imageSearch');
 
 const app = express();
 const PORT = 3000;
@@ -711,6 +723,300 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
 
 app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+const searchUpload = multer({ 
+    storage: multer.diskStorage({
+        destination: (req, file, cb) => {
+            const searchUploadDir = path.join(uploadDir, 'search');
+            if (!fs.existsSync(searchUploadDir)) {
+                fs.mkdirSync(searchUploadDir, { recursive: true });
+            }
+            cb(null, searchUploadDir);
+        },
+        filename: (req, file, cb) => {
+            const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+            const ext = path.extname(file.originalname);
+            cb(null, `search-${uniqueSuffix}${ext}`);
+        }
+    }),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const allowedTypes = /jpeg|jpg|png|gif|webp/;
+        const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
+        const mimetype = allowedTypes.test(file.mimetype);
+        
+        if (mimetype && extname) {
+            return cb(null, true);
+        } else {
+            cb(new Error('只支持图片文件'));
+        }
+    }
+});
+
+app.post('/api/image-search', searchUpload.single('image'), async (req, res) => {
+    try {
+        const searchEnabled = await getSystemConfig('search_enabled', '1');
+        if (searchEnabled !== '1') {
+            return res.status(403).json({ error: '图片搜索功能暂未开放' });
+        }
+
+        if (!req.file) {
+            return res.status(400).json({ error: '请上传图片文件' });
+        }
+
+        const threshold = parseFloat(await getSystemConfig('similarity_threshold', '0.7'));
+        const maxResults = parseInt(await getSystemConfig('max_search_results', '20'));
+
+        await generateFeaturesForAllProducts();
+
+        const queryResult = await extractImageFeatures(req.file.path);
+        
+        const searchResult = await searchSimilarProducts(
+            queryResult.vector, 
+            queryResult.phash,
+            threshold, 
+            maxResults
+        );
+
+        await saveSearchRecord(
+            req.session.userId,
+            req.session.sessionId,
+            `/uploads/search/${req.file.filename}`,
+            searchResult.total_count,
+            searchResult.search_time_ms,
+            threshold
+        );
+
+        res.json({
+            success: true,
+            query_image: `/uploads/search/${req.file.filename}`,
+            results: searchResult.results,
+            search_time_ms: searchResult.search_time_ms,
+            total_count: searchResult.total_count,
+            threshold: threshold
+        });
+    } catch (error) {
+        console.error('Image search error:', error);
+        res.status(500).json({ error: '图片搜索失败，请重试' });
+    }
+});
+
+app.post('/api/image-search-by-product/:productId', async (req, res) => {
+    try {
+        const searchEnabled = await getSystemConfig('search_enabled', '1');
+        if (searchEnabled !== '1') {
+            return res.status(403).json({ error: '图片搜索功能暂未开放' });
+        }
+
+        const productId = req.params.productId;
+        
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        const threshold = parseFloat(await getSystemConfig('similarity_threshold', '0.7'));
+        const maxResults = parseInt(await getSystemConfig('max_search_results', '20'));
+
+        let queryVector = null;
+        let queryPHash = null;
+        
+        const featureResult = await getQuery(
+            'SELECT feature_vector, phash FROM product_features WHERE product_id = ?',
+            [productId]
+        );
+        
+        if (featureResult && featureResult.phash) {
+            queryVector = JSON.parse(featureResult.feature_vector);
+            queryPHash = featureResult.phash;
+        } else if (product.image) {
+            let imagePath = null;
+            if (product.image.startsWith('/uploads/')) {
+                imagePath = path.join(__dirname, 'public', product.image);
+            }
+            
+            if (imagePath && fs.existsSync(imagePath)) {
+                const extractResult = await extractImageFeatures(imagePath);
+                queryVector = extractResult.vector;
+                queryPHash = extractResult.phash;
+                await saveProductFeatures(parseInt(productId), queryVector, queryPHash);
+            } else {
+                queryVector = generateFeatureVector(productId + '-' + product.name);
+                await saveProductFeatures(parseInt(productId), queryVector, null);
+            }
+        } else {
+            queryVector = generateFeatureVector(productId + '-' + product.name);
+            await saveProductFeatures(parseInt(productId), queryVector, null);
+        }
+
+        const searchResult = await searchSimilarProducts(
+            queryVector, 
+            queryPHash,
+            threshold, 
+            maxResults + 1
+        );
+
+        const filteredResults = searchResult.results.filter(p => p.product_id !== parseInt(productId));
+
+        await saveSearchRecord(
+            req.session.userId,
+            req.session.sessionId,
+            product.image,
+            filteredResults.length,
+            searchResult.search_time_ms,
+            threshold
+        );
+
+        res.json({
+            success: true,
+            query_product: product,
+            results: filteredResults,
+            search_time_ms: searchResult.search_time_ms,
+            total_count: filteredResults.length,
+            threshold: threshold
+        });
+    } catch (error) {
+        console.error('Product similarity search error:', error);
+        res.status(500).json({ error: '相似商品搜索失败，请重试' });
+    }
+});
+
+app.get('/api/admin/configs', isAdmin, async (req, res) => {
+    try {
+        const configs = await getAllConfigs();
+        res.json(configs);
+    } catch (error) {
+        console.error('Get configs error:', error);
+        res.status(500).json({ error: '获取配置失败' });
+    }
+});
+
+app.put('/api/admin/configs/:key', isAdmin, async (req, res) => {
+    try {
+        const { key } = req.params;
+        const { value, description } = req.body;
+
+        if (value === undefined || value === null) {
+            return res.status(400).json({ error: '配置值不能为空' });
+        }
+
+        if (key === 'similarity_threshold') {
+            const numValue = parseFloat(value);
+            if (isNaN(numValue) || numValue < 0 || numValue > 1) {
+                return res.status(400).json({ error: '相似度阈值必须在0-1之间' });
+            }
+        }
+
+        if (key === 'max_search_results') {
+            const numValue = parseInt(value);
+            if (isNaN(numValue) || numValue < 1) {
+                return res.status(400).json({ error: '最大结果数必须大于0' });
+            }
+        }
+
+        if (key === 'search_enabled') {
+            if (value !== '0' && value !== '1' && value !== 0 && value !== 1) {
+                return res.status(400).json({ error: '启用状态必须为0或1' });
+            }
+        }
+
+        await setSystemConfig(key, String(value), description);
+        res.json({ success: true, message: '配置更新成功' });
+    } catch (error) {
+        console.error('Update config error:', error);
+        res.status(500).json({ error: '更新配置失败' });
+    }
+});
+
+app.get('/api/admin/search-records', isAdmin, async (req, res) => {
+    try {
+        const limit = parseInt(req.query.limit) || 100;
+        const records = await getSearchRecords(limit);
+        res.json(records);
+    } catch (error) {
+        console.error('Get search records error:', error);
+        res.status(500).json({ error: '获取检索记录失败' });
+    }
+});
+
+app.post('/api/admin/regenerate-features', isAdmin, async (req, res) => {
+    try {
+        await generateFeaturesForAllProducts();
+        res.json({ success: true, message: '特征向量重新生成成功' });
+    } catch (error) {
+        console.error('Regenerate features error:', error);
+        res.status(500).json({ error: '重新生成特征向量失败' });
+    }
+});
+
+app.post('/api/products', isAdmin, upload.single('image'), async (req, res) => {
+    const { name, image_url, stock, price, description } = req.body;
+    
+    if (!name || !price || price <= 0) {
+        return res.status(400).json({ error: '商品名称和有效价格是必填项' });
+    }
+
+    try {
+        let imagePath = image_url || '';
+        if (req.file) {
+            imagePath = `/uploads/${req.file.filename}`;
+        }
+
+        const result = await runQuery(`
+            INSERT INTO products (name, image, stock, price, description)
+            VALUES (?, ?, ?, ?, ?)
+        `, [name, imagePath, parseInt(stock) || 0, parseFloat(price), description || '']);
+
+        const productId = result.lastID;
+        const features = generateFeatureVector(productId + '-' + name);
+        await saveProductFeatures(productId, features);
+
+        res.json({ success: true, product_id: productId });
+    } catch (error) {
+        res.status(500).json({ error: '添加商品失败' });
+    }
+});
+
+app.put('/api/products/:id', isAdmin, upload.single('image'), async (req, res) => {
+    const { name, image_url, stock, price, description } = req.body;
+    const productId = req.params.id;
+
+    try {
+        const existingProduct = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!existingProduct) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        let imagePath = existingProduct.image;
+        if (req.file) {
+            imagePath = `/uploads/${req.file.filename}`;
+        } else if (image_url !== undefined) {
+            imagePath = image_url;
+        }
+
+        const newName = name || existingProduct.name;
+        
+        await runQuery(`
+            UPDATE products 
+            SET name = ?, image = ?, stock = ?, price = ?, description = ?
+            WHERE id = ?
+        `, [
+            newName,
+            imagePath,
+            stock !== undefined ? parseInt(stock) : existingProduct.stock,
+            price !== undefined ? parseFloat(price) : existingProduct.price,
+            description !== undefined ? description : existingProduct.description,
+            productId
+        ]);
+
+        const features = generateFeatureVector(parseInt(productId) + '-' + newName);
+        await saveProductFeatures(parseInt(productId), features);
+
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: '更新商品失败' });
+    }
 });
 
 app.listen(PORT, () => {

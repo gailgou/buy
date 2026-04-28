@@ -85,6 +85,73 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS product_features (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      feature_vector TEXT NOT NULL,
+      phash TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(product_id)
+    )
+  `);
+
+  const columns = await allQuery("PRAGMA table_info(product_features)");
+  const hasPhash = columns.some(col => col.name === 'phash');
+  if (!hasPhash) {
+    try {
+      await runQuery('ALTER TABLE product_features ADD COLUMN phash TEXT');
+    } catch (e) {
+      console.log('Failed to add phash column, table might need migration');
+    }
+  }
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS search_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      session_id TEXT,
+      query_image TEXT,
+      result_count INTEGER DEFAULT 0,
+      search_time_ms INTEGER DEFAULT 0,
+      threshold_used REAL DEFAULT 0.7,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS system_config (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      config_key TEXT UNIQUE NOT NULL,
+      config_value TEXT NOT NULL,
+      description TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const defaultConfigs = await getQuery('SELECT COUNT(*) as count FROM system_config');
+  if (defaultConfigs.count === 0) {
+    await runQuery(`
+      INSERT INTO system_config (config_key, config_value, description)
+      VALUES (?, ?, ?)
+    `, ['similarity_threshold', '0.7', '相似度检索阈值，范围0-1，值越高匹配越严格']);
+    await runQuery(`
+      INSERT INTO system_config (config_key, config_value, description)
+      VALUES (?, ?, ?)
+    `, ['max_search_results', '20', '最大返回搜索结果数量']);
+    await runQuery(`
+      INSERT INTO system_config (config_key, config_value, description)
+      VALUES (?, ?, ?)
+    `, ['feature_vector_size', '128', '特征向量维度大小']);
+    await runQuery(`
+      INSERT INTO system_config (config_key, config_value, description)
+      VALUES (?, ?, ?)
+    `, ['search_enabled', '1', '是否启用图片搜索功能']);
+  }
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
