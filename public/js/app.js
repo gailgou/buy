@@ -9,6 +9,7 @@ let currentCartTab = 'inStock';
 let currentTheme = null;
 let availableThemes = [];
 let editingTheme = null;
+let originalTheme = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     initTheme();
@@ -40,11 +41,13 @@ function setupColorInputSync(type) {
     if (colorPicker && textInput) {
         colorPicker.addEventListener('input', (e) => {
             textInput.value = e.target.value;
+            previewThemeEdit();
         });
         
         textInput.addEventListener('input', (e) => {
             if (/^#[0-9A-Fa-f]{6}$/.test(e.target.value)) {
                 colorPicker.value = e.target.value;
+                previewThemeEdit();
             }
         });
     }
@@ -164,6 +167,12 @@ function showModal(modal) {
 function hideModal(modal) {
     document.getElementById(`${modal}-modal`).style.display = 'none';
     clearErrors();
+    
+    if (modal === 'edit-theme' && originalTheme) {
+        applyTheme(originalTheme);
+        originalTheme = null;
+        editingTheme = null;
+    }
 }
 
 function clearErrors() {
@@ -1376,12 +1385,42 @@ function renderAdminThemes() {
     }).join('');
 }
 
+function createNewTheme() {
+    originalTheme = { ...currentTheme };
+    editingTheme = null;
+    
+    document.getElementById('edit-theme-title').textContent = '新增主题';
+    document.getElementById('edit-theme-id').value = '0';
+    document.getElementById('edit-theme-display-name').value = '';
+    document.getElementById('edit-theme-description').value = '';
+    
+    const defaultColors = {
+        'primary-color': '#667eea',
+        'secondary-color': '#764ba2',
+        'accent-color': '#e74c3c',
+        'bg-color': '#f5f7fa',
+        'text-color': '#333333',
+        'card-color': '#ffffff'
+    };
+    
+    Object.entries(defaultColors).forEach(([id, value]) => {
+        const colorPicker = document.getElementById(`edit-theme-${id}`);
+        const textInput = document.getElementById(`edit-theme-${id}-text`);
+        if (colorPicker) colorPicker.value = value;
+        if (textInput) textInput.value = value;
+    });
+    
+    showModal('edit-theme');
+}
+
 function editTheme(themeId) {
     const theme = availableThemes.find(t => t.id === themeId);
     if (!theme) return;
     
+    originalTheme = { ...currentTheme };
     editingTheme = theme;
     
+    document.getElementById('edit-theme-title').textContent = '编辑主题';
     document.getElementById('edit-theme-id').value = theme.id;
     document.getElementById('edit-theme-display-name').value = theme.display_name;
     document.getElementById('edit-theme-description').value = theme.description || '';
@@ -1425,6 +1464,7 @@ async function handleEditTheme(e) {
     e.preventDefault();
     
     const themeId = parseInt(document.getElementById('edit-theme-id').value);
+    const isNew = themeId === 0;
     
     const themeData = {
         display_name: document.getElementById('edit-theme-display-name').value,
@@ -1438,23 +1478,30 @@ async function handleEditTheme(e) {
     };
     
     try {
-        const response = await fetch(`/api/admin/themes/${themeId}`, {
-            method: 'PUT',
+        const url = isNew ? '/api/admin/themes' : `/api/admin/themes/${themeId}`;
+        const method = isNew ? 'POST' : 'PUT';
+        
+        const response = await fetch(url, {
+            method: method,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(themeData)
         });
         
         if (response.ok) {
-            hideModal('edit-theme');
+            document.getElementById('edit-theme-modal').style.display = 'none';
+            clearErrors();
+            originalTheme = null;
+            editingTheme = null;
+            
             await initTheme();
             loadAdminThemes();
-            showToast('主题已更新');
+            showToast(isNew ? '主题已创建' : '主题已更新');
         } else {
             const data = await response.json();
-            showError('edit-theme-error', data.error || '更新失败');
+            showError('edit-theme-error', data.error || (isNew ? '创建失败' : '更新失败'));
         }
     } catch (error) {
-        showError('edit-theme-error', '更新失败，请重试');
+        showError('edit-theme-error', isNew ? '创建失败，请重试' : '更新失败，请重试');
     }
 }
 

@@ -389,6 +389,42 @@ app.put('/api/admin/themes/:id/default', isAdmin, async (req, res) => {
     }
 });
 
+app.post('/api/admin/themes', isAdmin, async (req, res) => {
+    const { 
+        display_name, description, primary_color, secondary_color, 
+        accent_color, background_color, text_color, card_background 
+    } = req.body;
+
+    if (!display_name) {
+        return res.status(400).json({ error: '主题名称是必填项' });
+    }
+
+    try {
+        const result = await runQuery(`
+            INSERT INTO themes (name, display_name, description, 
+                primary_color, secondary_color, accent_color, 
+                background_color, text_color, card_background, 
+                is_enabled, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0)
+        `, [
+            'theme-' + Date.now(),
+            display_name,
+            description || '',
+            primary_color || '#667eea',
+            secondary_color || '#764ba2',
+            accent_color || '#e74c3c',
+            background_color || '#f5f7fa',
+            text_color || '#333333',
+            card_background || '#ffffff'
+        ]);
+
+        res.json({ success: true, message: '主题已创建', id: result.lastID });
+    } catch (error) {
+        console.error('Create theme error:', error);
+        res.status(500).json({ error: '创建主题失败' });
+    }
+});
+
 app.post('/api/recharge', isAuthenticated, async (req, res) => {
     const { amount } = req.body;
     
