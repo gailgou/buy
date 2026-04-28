@@ -15,6 +15,7 @@
             </div>
             <div class="nav-links">
                 <button class="nav-btn" onclick="showPage('shop')">商品列表</button>
+                <button class="nav-btn" onclick="showPage('image-search')">📷 图片搜索</button>
                 <button class="nav-btn cart-btn" onclick="showPage('cart')">
                     购物车 <span id="cart-count" class="cart-badge">0</span>
                 </button>
@@ -84,12 +85,104 @@
             </div>
         </div>
 
-        <div id="admin-page" class="page" style="display: none;">
-            <h2 class="page-title">后台管理 - 商品管理</h2>
-            <div class="admin-actions">
-                <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+        <div id="image-search-page" class="page" style="display: none;">
+            <h2 class="page-title">📷 图片搜索相似商品</h2>
+            <div class="search-section">
+                <div class="search-upload-area" id="search-upload-area">
+                    <div class="upload-icon">📸</div>
+                    <p>点击或拖拽图片到此处上传</p>
+                    <p class="upload-hint">支持 JPG、PNG、GIF、WebP 格式，最大 10MB</p>
+                    <input type="file" id="search-image-input" accept="image/*" style="display: none;">
+                    <button class="btn btn-primary" onclick="document.getElementById('search-image-input').click()">选择图片</button>
+                </div>
+                <div class="search-preview" id="search-preview" style="display: none;">
+                    <div class="preview-container">
+                        <img id="search-preview-img" src="" alt="预览图片">
+                        <div class="preview-actions">
+                            <button class="btn btn-secondary" onclick="clearSearchPreview()">重新上传</button>
+                            <button class="btn btn-primary" id="search-btn" onclick="performImageSearch()">开始搜索</button>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div id="admin-products-grid" class="products-grid"></div>
+
+            <div class="search-loading" id="search-loading" style="display: none;">
+                <div class="loading-spinner"></div>
+                <p>正在分析图片特征，检索相似商品...</p>
+            </div>
+
+            <div class="search-results" id="search-results" style="display: none;">
+                <div class="search-stats">
+                    <span id="search-stats-text">找到 0 个相似商品，耗时 0ms</span>
+                </div>
+                <div id="search-results-grid" class="products-grid"></div>
+            </div>
+
+            <div class="search-empty" id="search-empty" style="display: none;">
+                <div class="empty-state">
+                    <div class="icon">🔍</div>
+                    <p>未找到相似商品</p>
+                    <p class="empty-hint">请尝试上传其他图片，或降低相似度阈值</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="admin-page" class="page" style="display: none;">
+            <div class="admin-tabs">
+                <button class="admin-tab-btn active" onclick="switchAdminTab('products')">商品管理</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('search-config')">搜索配置</button>
+                <button class="admin-tab-btn" onclick="switchAdminTab('search-records')">检索记录</button>
+            </div>
+
+            <div id="admin-products-tab" class="admin-tab-content">
+                <h2 class="page-title">后台管理 - 商品管理</h2>
+                <div class="admin-actions">
+                    <button class="btn btn-primary" onclick="showModal('add-product')">上架新商品</button>
+                </div>
+                <div id="admin-products-grid" class="products-grid"></div>
+            </div>
+
+            <div id="admin-search-config-tab" class="admin-tab-content" style="display: none;">
+                <h2 class="page-title">搜索参数配置</h2>
+                <div class="config-section">
+                    <div class="config-item">
+                        <label>启用图片搜索</label>
+                        <div class="config-input-wrapper">
+                            <select id="config-search-enabled" class="config-select">
+                                <option value="1">启用</option>
+                                <option value="0">禁用</option>
+                            </select>
+                        </div>
+                        <p class="config-desc">是否允许用户使用图片搜索功能</p>
+                    </div>
+                    <div class="config-item">
+                        <label>相似度阈值</label>
+                        <div class="config-input-wrapper">
+                            <input type="number" id="config-similarity-threshold" min="0" max="1" step="0.01" class="config-input">
+                        </div>
+                        <p class="config-desc">相似度阈值，范围 0-1，值越高匹配越严格，默认 0.7</p>
+                    </div>
+                    <div class="config-item">
+                        <label>最大返回结果数</label>
+                        <div class="config-input-wrapper">
+                            <input type="number" id="config-max-results" min="1" max="100" step="1" class="config-input">
+                        </div>
+                        <p class="config-desc">单次搜索最大返回的商品数量，默认 20</p>
+                    </div>
+                </div>
+                <div class="config-actions">
+                    <button class="btn btn-secondary" onclick="loadAdminConfigs()">重置</button>
+                    <button class="btn btn-primary" onclick="saveAdminConfigs()">保存配置</button>
+                </div>
+            </div>
+
+            <div id="admin-search-records-tab" class="admin-tab-content" style="display: none;">
+                <h2 class="page-title">检索记录</h2>
+                <div class="records-actions">
+                    <button class="btn btn-secondary" onclick="refreshSearchRecords()">刷新记录</button>
+                </div>
+                <div id="search-records-container" class="records-container"></div>
+            </div>
         </div>
     </div>
 

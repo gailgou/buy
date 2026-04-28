@@ -1145,6 +1145,8 @@ async function quickAddToCart(productId) {
     }
 }
 
+let imageSearchInitialized = false;
+
 function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     document.getElementById(`${page}-page`).style.display = 'block';
@@ -1155,7 +1157,292 @@ function showPage(page) {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        switchAdminTab('products');
     } else if (page === 'cart') {
         loadCart();
+    } else if (page === 'image-search') {
+        if (!imageSearchInitialized) {
+            initImageSearchPage();
+            imageSearchInitialized = true;
+        }
     }
+}
+
+function initImageSearchPage() {
+    const uploadArea = document.getElementById('search-upload-area');
+    const fileInput = document.getElementById('search-image-input');
+    
+    if (uploadArea) {
+        uploadArea.addEventListener('click', (e) => {
+            if (e.target.tagName !== 'BUTTON') {
+                fileInput.click();
+            }
+        });
+        
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+        
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleSearchImageSelect(files[0]);
+            }
+        });
+    }
+    
+    if (fileInput) {
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleSearchImageSelect(e.target.files[0]);
+            }
+        });
+    }
+}
+
+function handleSearchImageSelect(file) {
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+        showToast('只支持 JPG、PNG、GIF、WebP 格式的图片');
+        return;
+    }
+    
+    if (file.size > 10 * 1024 * 1024) {
+        showToast('图片大小不能超过 10MB');
+        return;
+    }
+    
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        document.getElementById('search-preview-img').src = e.target.result;
+        document.getElementById('search-upload-area').style.display = 'none';
+        document.getElementById('search-preview').style.display = 'block';
+        document.getElementById('search-results').style.display = 'none';
+        document.getElementById('search-empty').style.display = 'none';
+        
+        performImageSearch();
+    };
+    reader.readAsDataURL(file);
+}
+
+function clearSearchPreview() {
+    document.getElementById('search-image-input').value = '';
+    document.getElementById('search-preview-img').src = '';
+    document.getElementById('search-upload-area').style.display = 'block';
+    document.getElementById('search-preview').style.display = 'none';
+    document.getElementById('search-results').style.display = 'none';
+    document.getElementById('search-empty').style.display = 'none';
+    document.getElementById('search-loading').style.display = 'none';
+}
+
+async function performImageSearch() {
+    const fileInput = document.getElementById('search-image-input');
+    if (!fileInput.files || fileInput.files.length === 0) {
+        showToast('请先选择图片');
+        return;
+    }
+    
+    const file = fileInput.files[0];
+    
+    document.getElementById('search-loading').style.display = 'block';
+    document.getElementById('search-results').style.display = 'none';
+    document.getElementById('search-empty').style.display = 'none';
+    
+    const formData = new FormData();
+    formData.append('image', file);
+    
+    try {
+        const response = await fetch('/api/image-search', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const data = await response.json();
+        
+        document.getElementById('search-loading').style.display = 'none';
+        
+        if (response.ok) {
+            if (data.results && data.results.length > 0) {
+                document.getElementById('search-stats-text').textContent = 
+                    `找到 ${data.total_count} 个相似商品，耗时 ${data.search_time_ms}ms（阈值: ${data.threshold}）`;
+                renderSearchResults(data.results);
+                document.getElementById('search-results').style.display = 'block';
+            } else {
+                document.getElementById('search-empty').style.display = 'block';
+            }
+        } else {
+            showToast(data.error || '搜索失败');
+        }
+    } catch (error) {
+        document.getElementById('search-loading').style.display = 'none';
+        showToast('搜索失败，请重试');
+    }
+}
+
+function renderSearchResults(results) {
+    const container = document.getElementById('search-results-grid');
+    
+    container.innerHTML = results.map(product => {
+        const similarityPercent = (product.similarity * 100).toFixed(1);
+        let badgeClass = '';
+        if (product.similarity >= 0.9) badgeClass = 'high';
+        else if (product.similarity >= 0.75) badgeClass = 'medium';
+        else badgeClass = 'low';
+        
+        return `
+        <div class="product-card" onclick="viewProduct(${product.product_id})">
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${product.name}" class="product-image">
+            <div class="product-content">
+                <span class="similarity-badge ${badgeClass}">相似度 ${similarityPercent}%</span>
+                <h4 class="product-name">${product.name}</h4>
+                <p class="product-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
+                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                </p>
+                <div class="product-actions">
+                    <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.product_id})">加入购物车</button>
+                    <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.product_id})">查看详情</button>
+                </div>
+            </div>
+        </div>
+    `}).join('');
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.admin-tab-content').forEach(content => content.style.display = 'none');
+    
+    event.target.classList.add('active');
+    document.getElementById(`admin-${tab}-tab`).style.display = 'block';
+    
+    if (tab === 'search-config') {
+        loadAdminConfigs();
+    } else if (tab === 'search-records') {
+        loadSearchRecords();
+    } else if (tab === 'products') {
+        loadAdminProducts();
+    }
+}
+
+async function loadAdminConfigs() {
+    try {
+        const response = await fetch('/api/admin/configs');
+        if (response.ok) {
+            const configs = await response.json();
+            
+            configs.forEach(config => {
+                const key = config.config_key;
+                const value = config.config_value;
+                
+                if (key === 'search_enabled') {
+                    document.getElementById('config-search-enabled').value = value;
+                } else if (key === 'similarity_threshold') {
+                    document.getElementById('config-similarity-threshold').value = value;
+                } else if (key === 'max_search_results') {
+                    document.getElementById('config-max-results').value = value;
+                }
+            });
+        }
+    } catch (error) {
+        console.error('Load configs error:', error);
+    }
+}
+
+async function saveAdminConfigs() {
+    const searchEnabled = document.getElementById('config-search-enabled').value;
+    const similarityThreshold = document.getElementById('config-similarity-threshold').value;
+    const maxResults = document.getElementById('config-max-results').value;
+    
+    try {
+        const configs = [
+            { key: 'search_enabled', value: searchEnabled },
+            { key: 'similarity_threshold', value: similarityThreshold },
+            { key: 'max_search_results', value: maxResults }
+        ];
+        
+        for (const config of configs) {
+            const response = await fetch(`/api/admin/configs/${config.key}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ value: config.value })
+            });
+            
+            if (!response.ok) {
+                const data = await response.json();
+                showToast(data.error || '保存配置失败');
+                return;
+            }
+        }
+        
+        showToast('配置保存成功');
+    } catch (error) {
+        showToast('保存配置失败，请重试');
+    }
+}
+
+async function loadSearchRecords() {
+    try {
+        const response = await fetch('/api/admin/search-records');
+        if (response.ok) {
+            const records = await response.json();
+            renderSearchRecords(records);
+        }
+    } catch (error) {
+        console.error('Load search records error:', error);
+    }
+}
+
+function refreshSearchRecords() {
+    loadSearchRecords();
+}
+
+function renderSearchRecords(records) {
+    const container = document.getElementById('search-records-container');
+    
+    if (records.length === 0) {
+        container.innerHTML = `
+            <div class="record-empty">
+                <p>暂无检索记录</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = `
+        <table class="records-table">
+            <thead>
+                <tr>
+                    <th>查询图片</th>
+                    <th>用户</th>
+                    <th>结果数量</th>
+                    <th>耗时</th>
+                    <th>阈值</th>
+                    <th>时间</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${records.map(record => `
+                    <tr>
+                        <td>
+                            ${record.query_image ? `<img src="${record.query_image}" alt="查询图片" class="record-image">` : '-'}
+                        </td>
+                        <td class="record-user">${record.username || '游客'}</td>
+                        <td class="record-count">${record.result_count} 个</td>
+                        <td>${record.search_time_ms}ms</td>
+                        <td>${record.threshold_used}</td>
+                        <td class="record-time">${new Date(record.created_at).toLocaleString('zh-CN')}</td>
+                    </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    `;
 }
