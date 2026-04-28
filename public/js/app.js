@@ -1145,17 +1145,699 @@ async function quickAddToCart(productId) {
     }
 }
 
+let categoriesData = { flat: [], tree: [] };
+let currentCategoryId = null;
+let includeSubcategories = false;
+let selectedCategoryForDelete = null;
+let selectedAssociationCategory = null;
+let selectedUnassociatedProducts = new Set();
+let selectedAssociatedProducts = new Set();
+let adminCategoryFilter = { search: '', visibility: '' };
+
+function setupEventListeners() {
+    document.getElementById('login-form').addEventListener('submit', handleLogin);
+    document.getElementById('register-form').addEventListener('submit', handleRegister);
+    document.getElementById('recharge-form').addEventListener('submit', handleRecharge);
+    document.getElementById('add-product-form').addEventListener('submit', handleAddProduct);
+    document.getElementById('add-category-form').addEventListener('submit', handleAddCategory);
+}
+
 function showPage(page) {
     document.querySelectorAll('.page').forEach(p => p.style.display = 'none');
     document.getElementById(`${page}-page`).style.display = 'block';
     
     if (page === 'shop') {
+        loadCategoriesForShop();
         loadProducts();
     } else if (page === 'orders') {
         loadOrders();
     } else if (page === 'admin') {
         loadAdminProducts();
+        loadCategoriesForAdmin();
+        switchAdminTab('products');
     } else if (page === 'cart') {
         loadCart();
+    }
+}
+
+async function loadCategoriesForShop() {
+    try {
+        const response = await fetch('/api/categories?is_visible=true');
+        if (response.ok) {
+            categoriesData = await response.json();
+            renderShopCategoryTree();
+        }
+    } catch (error) {
+        console.error('Load categories error:', error);
+    }
+}
+
+async function loadCategoriesForAdmin() {
+    try {
+        const response = await fetch('/api/categories');
+        if (response.ok) {
+            categoriesData = await response.json();
+            renderAdminCategoryList();
+            populateParentCategorySelect();
+        }
+    } catch (error) {
+        console.error('Load admin categories error:', error);
+    }
+}
+
+function renderShopCategoryTree() {
+    const container = document.getElementById('category-tree');
+    if (!categoriesData.tree || categoriesData.tree.length === 0) {
+        container.innerHTML = '<p class="empty-category-notice">暂无分类</p>';
+        return;
+    }
+
+    const renderTree = (items, level = 0) => {
+        return items.map(item => {
+            const hasChildren = item.children && item.children.length > 0;
+            const isActive = currentCategoryId === item.id;
+            const marginLeft = level * 20;
+            
+            return `
+                <div class="category-item ${isActive ? 'active' : ''}" 
+                     style="padding-left: ${marginLeft}px;"
+                     onclick="selectCategory(${item.id})">
+                    <span class="category-toggle" onclick="event.stopPropagation(); toggleCategoryExpand(this, ${item.id})">
+                        ${hasChildren ? '▼' : ''}
+                    </span>
+                    <span class="category-name">${item.name}</span>
+                    <span class="category-count">(${item.product_count || 0})</span>
+                </div>
+                ${hasChildren ? `<div class="category-children" id="category-children-${item.id}">${renderTree(item.children, level + 1)}</div>` : ''}
+            `;
+        }).join('');
+    };
+
+    const allCategoryHtml = `
+        <div class="category-item ${currentCategoryId === null ? 'active' : ''}" onclick="selectCategory(null)">
+            <span class="category-toggle"></span>
+            <span class="category-name">全部商品</span>
+        </div>
+    `;
+
+    container.innerHTML = allCategoryHtml + renderTree(categoriesData.tree);
+}
+
+function selectCategory(categoryId) {
+    currentCategoryId = categoryId;
+    renderShopCategoryTree();
+    
+    const titleElement = document.getElementById('current-category-title');
+    if (categoryId === null) {
+        titleElement.textContent = '全部商品';
+    } else {
+        const category = categoriesData.flat.find(c => c.id === categoryId);
+        titleElement.textContent = category ? category.name : '商品列表';
+    }
+    
+    loadProducts();
+}
+
+function toggleCategoryExpand(element, categoryId) {
+    const childrenContainer = document.getElementById(`category-children-${categoryId}`);
+    if (childrenContainer) {
+        if (childrenContainer.style.display === 'none') {
+            childrenContainer.style.display = 'block';
+            element.textContent = '▼';
+        } else {
+            childrenContainer.style.display = 'none';
+            element.textContent = '▶';
+        }
+    }
+}
+
+async function loadProducts() {
+    try {
+        let url = '/api/products';
+        const params = new URLSearchParams();
+        
+        if (currentCategoryId !== null) {
+            params.append('category_id', currentCategoryId);
+            if (includeSubcategories) {
+                params.append('include_subcategories', 'true');
+            }
+        }
+        
+        if (params.toString()) {
+            url += '?' + params.toString();
+        }
+        
+        const response = await fetch(url);
+        const products = await response.json();
+        renderProducts(products, 'products-grid', false);
+    } catch (error) {
+        console.error('Load products error:', error);
+    }
+}
+
+function toggleIncludeSubcategories() {
+    includeSubcategories = document.getElementById('include-subcategories').checked;
+    if (currentCategoryId !== null) {
+        loadProducts();
+    }
+}
+
+function resetCategoryFilter() {
+    currentCategoryId = null;
+    includeSubcategories = false;
+    document.getElementById('include-subcategories').checked = false;
+    document.getElementById('current-category-title').textContent = '全部商品';
+    renderShopCategoryTree();
+    loadProducts();
+}
+
+function searchCategories(keyword) {
+    if (!keyword.trim()) {
+        renderShopCategoryTree();
+        return;
+    }
+
+    const container = document.getElementById('category-tree');
+    const keywordLower = keyword.toLowerCase();
+    
+    const filtered = categoriesData.flat.filter(c => 
+        c.name.toLowerCase().includes(keywordLower)
+    );
+
+    if (filtered.length === 0) {
+        container.innerHTML = '<p class="empty-category-notice">未找到匹配的分类</p>';
+        return;
+    }
+
+    container.innerHTML = `
+        <div class="category-item ${currentCategoryId === null ? 'active' : ''}" onclick="selectCategory(null)">
+            <span class="category-toggle"></span>
+            <span class="category-name">全部商品</span>
+        </div>
+        ${filtered.map(item => `
+            <div class="category-item ${currentCategoryId === item.id ? 'active' : ''}"
+                 onclick="selectCategory(${item.id})">
+                <span class="category-toggle"></span>
+                <span class="category-name">${item.name}</span>
+                <span class="category-count">(${item.product_count || 0})</span>
+            </div>
+        `).join('')}
+    `;
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelector(`.admin-tab-btn[onclick="switchAdminTab('${tab}')"]`).classList.add('active');
+
+    document.querySelectorAll('.admin-section').forEach(section => section.style.display = 'none');
+    document.getElementById(`admin-${tab}-section`).style.display = 'block';
+
+    if (tab === 'categories') {
+        loadCategoriesForAdmin();
+    } else if (tab === 'associations') {
+        loadAssociationData();
+    }
+}
+
+function renderAdminCategoryList() {
+    const container = document.getElementById('admin-category-list');
+    let categories = [...categoriesData.flat];
+
+    if (adminCategoryFilter.search) {
+        const keyword = adminCategoryFilter.search.toLowerCase();
+        categories = categories.filter(c => c.name.toLowerCase().includes(keyword));
+    }
+
+    if (adminCategoryFilter.visibility !== '') {
+        const isVisible = adminCategoryFilter.visibility === '1';
+        categories = categories.filter(c => c.is_visible === (isVisible ? 1 : 0));
+    }
+
+    if (categories.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📁</div>
+                <p>暂无分类</p>
+            </div>
+        `;
+        return;
+    }
+
+    const getParentName = (parentId) => {
+        if (parentId === 0) return '无';
+        const parent = categoriesData.flat.find(c => c.id === parentId);
+        return parent ? parent.name : '未知';
+    };
+
+    container.innerHTML = categories.map(category => `
+        <div class="admin-category-card">
+            <div class="category-info">
+                <div class="category-main">
+                    <h4 class="category-name">${category.name}</h4>
+                    <span class="category-badge ${category.is_visible ? 'visible' : 'hidden'}">
+                        ${category.is_visible ? '显示' : '隐藏'}
+                    </span>
+                </div>
+                <div class="category-meta">
+                    <span>父级: ${getParentName(category.parent_id)}</span>
+                    <span>排序: ${category.sort_order}</span>
+                    <span class="product-count-badge">商品数: ${category.product_count || 0}</span>
+                </div>
+            </div>
+            <div class="category-actions">
+                <button class="btn btn-secondary btn-small" onclick="editCategory(${category.id})">编辑</button>
+                <button class="btn btn-danger btn-small" onclick="deleteCategory(${category.id}, '${category.name}', ${category.product_count || 0})">删除</button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function populateParentCategorySelect() {
+    const select = document.getElementById('category-parent-id');
+    const currentEditId = document.getElementById('edit-category-id').value;
+    
+    select.innerHTML = '<option value="0">无（一级分类）</option>';
+    
+    const addOptions = (items, level = 0) => {
+        items.forEach(item => {
+            if (currentEditId && item.id === parseInt(currentEditId)) {
+                return;
+            }
+            const prefix = '　'.repeat(level) + (level > 0 ? '├ ' : '');
+            select.innerHTML += `<option value="${item.id}">${prefix}${item.name}</option>`;
+            if (item.children && item.children.length > 0) {
+                addOptions(item.children, level + 1);
+            }
+        });
+    };
+    
+    addOptions(categoriesData.tree);
+}
+
+function filterAdminCategories(keyword) {
+    adminCategoryFilter.search = keyword;
+    renderAdminCategoryList();
+}
+
+function filterAdminCategoriesByVisibility(visibility) {
+    adminCategoryFilter.visibility = visibility;
+    renderAdminCategoryList();
+}
+
+function clearCategoryForm() {
+    document.getElementById('edit-category-id').value = '';
+    document.getElementById('category-name').value = '';
+    document.getElementById('category-sort-order').value = '0';
+    document.getElementById('category-is-visible').value = '1';
+    document.getElementById('add-category-title').textContent = '新建分类';
+    populateParentCategorySelect();
+    document.getElementById('category-parent-id').value = '0';
+}
+
+async function editCategory(categoryId) {
+    clearCategoryForm();
+    
+    try {
+        const response = await fetch(`/api/categories/${categoryId}`);
+        if (response.ok) {
+            const category = await response.json();
+            document.getElementById('edit-category-id').value = category.id;
+            document.getElementById('category-name').value = category.name;
+            document.getElementById('category-sort-order').value = category.sort_order;
+            document.getElementById('category-is-visible').value = category.is_visible ? '1' : '0';
+            document.getElementById('add-category-title').textContent = '编辑分类';
+            
+            populateParentCategorySelect();
+            document.getElementById('category-parent-id').value = category.parent_id;
+            
+            showModal('add-category');
+        }
+    } catch (error) {
+        showToast('加载分类信息失败');
+    }
+}
+
+async function handleAddCategory(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-category-id').value;
+    const name = document.getElementById('category-name').value.trim();
+    const parentId = parseInt(document.getElementById('category-parent-id').value) || 0;
+    const sortOrder = parseInt(document.getElementById('category-sort-order').value) || 0;
+    const isVisible = document.getElementById('category-is-visible').value === '1';
+
+    if (!name) {
+        showError('category-error', '分类名称不能为空');
+        return;
+    }
+
+    try {
+        const url = editId ? `/api/categories/${editId}` : '/api/categories';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                parent_id: parentId,
+                name: name,
+                sort_order: sortOrder,
+                is_visible: isVisible
+            })
+        });
+        
+        const data = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-category');
+            clearCategoryForm();
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast(editId ? '分类更新成功！' : '分类创建成功！');
+        } else {
+            showError('category-error', data.error);
+        }
+    } catch (error) {
+        showError('category-error', '操作失败，请重试');
+    }
+}
+
+function deleteCategory(categoryId, categoryName, productCount) {
+    selectedCategoryForDelete = { id: categoryId, name: categoryName };
+    
+    let message = `确定要删除分类「${categoryName}」吗？`;
+    if (productCount > 0) {
+        message += `<br><br><strong>注意：</strong>该分类下有 ${productCount} 个商品，删除后这些商品将不再关联此分类。`;
+    }
+    
+    document.getElementById('delete-category-message').innerHTML = message;
+    showModal('confirm-delete-category');
+}
+
+async function confirmDeleteCategory() {
+    if (!selectedCategoryForDelete) return;
+    
+    try {
+        const response = await fetch(`/api/categories/${selectedCategoryForDelete.id}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            hideModal('confirm-delete-category');
+            selectedCategoryForDelete = null;
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('分类删除成功！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function loadAssociationData() {
+    await loadCategoriesForAdmin();
+    renderAssociationCategorySelector();
+}
+
+function renderAssociationCategorySelector() {
+    const container = document.getElementById('association-category-selector');
+    
+    if (!categoriesData.tree || categoriesData.tree.length === 0) {
+        container.innerHTML = '<p class="empty-category-notice">暂无分类</p>';
+        return;
+    }
+
+    const renderTree = (items, level = 0) => {
+        return items.map(item => {
+            const hasChildren = item.children && item.children.length > 0;
+            const isSelected = selectedAssociationCategory === item.id;
+            const marginLeft = level * 15;
+            
+            return `
+                <div class="association-category-item ${isSelected ? 'selected' : ''}" 
+                     style="padding-left: ${marginLeft}px;"
+                     onclick="selectAssociationCategory(${item.id})">
+                    <span class="category-name">${item.name}</span>
+                    <span class="category-count">(${item.product_count || 0})</span>
+                </div>
+                ${hasChildren ? renderTree(item.children, level + 1) : ''}
+            `;
+        }).join('');
+    };
+
+    container.innerHTML = renderTree(categoriesData.tree);
+}
+
+async function selectAssociationCategory(categoryId) {
+    selectedAssociationCategory = categoryId;
+    selectedUnassociatedProducts.clear();
+    selectedAssociatedProducts.clear();
+    renderAssociationCategorySelector();
+    
+    await loadAssociationProducts();
+}
+
+async function loadAssociationProducts() {
+    if (!selectedAssociationCategory) return;
+    
+    try {
+        const [allProductsResponse, associatedResponse] = await Promise.all([
+            fetch('/api/products'),
+            fetch(`/api/categories/${selectedAssociationCategory}/products`)
+        ]);
+        
+        const allProducts = await allProductsResponse.json();
+        const associatedProducts = await associatedResponse.json();
+        
+        const associatedIds = new Set(associatedProducts.map(p => p.id));
+        
+        const unassociatedProducts = allProducts.filter(p => !associatedIds.has(p.id));
+        
+        renderProductList('unassociated-products-list', unassociatedProducts, 'unassociated');
+        renderProductList('associated-products-list', associatedProducts, 'associated');
+        
+    } catch (error) {
+        console.error('Load association products error:', error);
+    }
+}
+
+function renderProductList(containerId, products, type) {
+    const container = document.getElementById(containerId);
+    
+    if (products.length === 0) {
+        container.innerHTML = '<p class="empty-category-notice">暂无商品</p>';
+        return;
+    }
+
+    const selectedSet = type === 'unassociated' ? selectedUnassociatedProducts : selectedAssociatedProducts;
+
+    container.innerHTML = products.map(product => `
+        <div class="association-product-item ${selectedSet.has(product.id) ? 'selected' : ''}">
+            <label class="checkbox-label">
+                <input type="checkbox" 
+                       ${selectedSet.has(product.id) ? 'checked' : ''}
+                       onchange="toggleProductSelection(${product.id}, '${type}')">
+            </label>
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 40 40%22><rect fill=%22%23f0f0f0%22 width=%2240%22 height=%2240%22/></svg>'}" 
+                 alt="${product.name}" class="product-thumbnail">
+            <div class="product-info-mini">
+                <span class="product-name-mini">${product.name}</span>
+                <span class="product-price-mini">¥${product.price.toFixed(2)}</span>
+            </div>
+            ${type === 'associated' ? `
+                <button class="btn btn-danger btn-tiny" 
+                        onclick="event.stopPropagation(); removeSingleAssociation(${product.id})">
+                    移除
+                </button>
+            ` : `
+                <button class="btn btn-primary btn-tiny" 
+                        onclick="event.stopPropagation(); associateSingleProduct(${product.id})">
+                    关联
+                </button>
+            `}
+        </div>
+    `).join('');
+}
+
+function toggleProductSelection(productId, type) {
+    const selectedSet = type === 'unassociated' ? selectedUnassociatedProducts : selectedAssociatedProducts;
+    
+    if (selectedSet.has(productId)) {
+        selectedSet.delete(productId);
+    } else {
+        selectedSet.add(productId);
+    }
+    
+    loadAssociationProducts();
+}
+
+function toggleSelectAllUnassociated() {
+    const checkAll = document.getElementById('select-all-unassociated').checked;
+    
+    if (checkAll) {
+        const items = document.querySelectorAll('#unassociated-products-list .association-product-item');
+        items.forEach(item => {
+            const checkbox = item.querySelector('input[type="checkbox"]');
+            if (checkbox && !checkbox.checked) {
+                const onclickAttr = checkbox.getAttribute('onchange');
+                const match = onclickAttr.match(/toggleProductSelection\((\d+),/);
+                if (match) {
+                    selectedUnassociatedProducts.add(parseInt(match[1]));
+                }
+            }
+        });
+    } else {
+        selectedUnassociatedProducts.clear();
+    }
+    
+    loadAssociationProducts();
+}
+
+function toggleSelectAllAssociated() {
+    const checkAll = document.getElementById('select-all-associated').checked;
+    
+    if (checkAll) {
+        const items = document.querySelectorAll('#associated-products-list .association-product-item');
+        items.forEach(item => {
+            const checkbox = item.querySelector('input[type="checkbox"]');
+            if (checkbox && !checkbox.checked) {
+                const onclickAttr = checkbox.getAttribute('onchange');
+                const match = onclickAttr.match(/toggleProductSelection\((\d+),/);
+                if (match) {
+                    selectedAssociatedProducts.add(parseInt(match[1]));
+                }
+            }
+        });
+    } else {
+        selectedAssociatedProducts.clear();
+    }
+    
+    loadAssociationProducts();
+}
+
+async function batchAssociateToCategory() {
+    if (!selectedAssociationCategory) {
+        showToast('请先选择分类');
+        return;
+    }
+    
+    if (selectedUnassociatedProducts.size === 0) {
+        showToast('请先选择要关联的商品');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/categories/${selectedAssociationCategory}/products/batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_ids: Array.from(selectedUnassociatedProducts)
+            })
+        });
+        
+        if (response.ok) {
+            selectedUnassociatedProducts.clear();
+            await loadAssociationProducts();
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('批量关联成功！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '关联失败');
+        }
+    } catch (error) {
+        showToast('关联失败，请重试');
+    }
+}
+
+async function batchRemoveAssociation() {
+    if (!selectedAssociationCategory) {
+        showToast('请先选择分类');
+        return;
+    }
+    
+    if (selectedAssociatedProducts.size === 0) {
+        showToast('请先选择要移除的商品');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/categories/${selectedAssociationCategory}/products/batch`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                product_ids: Array.from(selectedAssociatedProducts)
+            })
+        });
+        
+        if (response.ok) {
+            selectedAssociatedProducts.clear();
+            await loadAssociationProducts();
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('批量移除成功！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '移除失败');
+        }
+    } catch (error) {
+        showToast('移除失败，请重试');
+    }
+}
+
+async function associateSingleProduct(productId) {
+    if (!selectedAssociationCategory) {
+        showToast('请先选择分类');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/products/${productId}/categories`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                category_ids: [selectedAssociationCategory]
+            })
+        });
+        
+        if (response.ok) {
+            await loadAssociationProducts();
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('关联成功！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '关联失败');
+        }
+    } catch (error) {
+        showToast('关联失败，请重试');
+    }
+}
+
+async function removeSingleAssociation(productId) {
+    if (!selectedAssociationCategory) {
+        showToast('请先选择分类');
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/api/products/${productId}/categories/${selectedAssociationCategory}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            await loadAssociationProducts();
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('已移除关联！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '移除失败');
+        }
+    } catch (error) {
+        showToast('移除失败，请重试');
     }
 }
