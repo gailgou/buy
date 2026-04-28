@@ -161,15 +161,6 @@ app.post('/api/recharge', isAuthenticated, async (req, res) => {
     }
 });
 
-app.get('/api/products', async (req, res) => {
-    try {
-        const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
-        res.json(products);
-    } catch (error) {
-        res.status(500).json({ error: '获取商品列表失败' });
-    }
-});
-
 app.get('/api/products/:id', async (req, res) => {
     try {
         const product = await getQuery('SELECT * FROM products WHERE id = ?', [req.params.id]);
@@ -706,6 +697,582 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     } catch (error) {
         console.error('Cart checkout error:', error);
         res.status(500).json({ error: error.message || '结算失败' });
+    }
+});
+
+async function getAllChildCategoryIds(categoryId, allCategories) {
+    const ids = new Set([categoryId]);
+    
+    const getChildren = (parentId) => {
+        const children = allCategories.filter(c => c.parent_id === parentId);
+        for (const child of children) {
+            ids.add(child.id);
+            getChildren(child.id);
+        }
+    };
+    
+    getChildren(categoryId);
+    return Array.from(ids);
+}
+
+async function calculateProductCountWithChildren(categoryId, allCategories) {
+    const categoryIds = await getAllChildCategoryIds(categoryId, allCategories);
+    
+    const placeholders = categoryIds.map(() => '?').join(',');
+    const result = await getQuery(`
+        SELECT COUNT(DISTINCT product_id) as count 
+        FROM product_categories 
+        WHERE category_id IN (${placeholders})
+    `, categoryIds);
+    
+    return result ? result.count : 0;
+}
+
+app.get('/api/categories', async (req, res) => {
+    try {
+        const { search, is_visible, include_products = 'false' } = req.query;
+        
+        let sql = `
+            SELECT c.*, 
+                   (SELECT COUNT(*) FROM product_categories pc WHERE pc.category_id = c.id) as product_count
+            FROM categories c
+            WHERE 1=1
+        `;
+        const params = [];
+
+        if (search) {
+            sql += ' AND c.name LIKE ?';
+            params.push(`%${search}%`);
+        }
+
+        if (is_visible !== undefined) {
+            sql += ' AND c.is_visible = ?';
+            params.push(is_visible === 'true' || is_visible === '1' ? 1 : 0);
+        }
+
+        sql += ' ORDER BY c.sort_order ASC, c.created_at ASC';
+
+        const categories = await allQuery(sql, params);
+
+        for (const category of categories) {
+            category.total_product_count = await calculateProductCountWithChildren(category.id, categories);
+        }
+
+        if (include_products === 'true') {
+            for (const category of categories) {
+                const products = await allQuery(`
+                    SELECT p.*
+                    FROM products p
+                    JOIN product_categories pc ON p.id = pc.product_id
+                    WHERE pc.category_id = ?
+                    ORDER BY p.created_at DESC
+                `, [category.id]);
+                category.products = products;
+            }
+        }
+
+        const buildTree = (items, parentId = 0) => {
+            const result = [];
+            for (const item of items) {
+                if (item.parent_id === parentId) {
+                    const children = buildTree(items, item.id);
+                    if (children.length > 0) {
+                        item.children = children;
+                    }
+                    result.push(item);
+                }
+            }
+            return result;
+        };
+
+        const categoryTree = buildTree(categories);
+
+        res.json({
+            flat: categories,
+            tree: categoryTree
+        });
+    } catch (error) {
+        console.error('Get categories error:', error);
+        res.status(500).json({ error: '获取分类列表失败' });
+    }
+});
+
+app.get('/api/categories/:id', async (req, res) => {
+    try {
+        const category = await getQuery(`
+            SELECT c.*, 
+                   (SELECT COUNT(*) FROM product_categories pc WHERE pc.category_id = c.id) as product_count
+            FROM categories c
+            WHERE c.id = ?
+        `, [req.params.id]);
+
+        if (!category) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        const products = await allQuery(`
+            SELECT p.*
+            FROM products p
+            JOIN product_categories pc ON p.id = pc.product_id
+            WHERE pc.category_id = ?
+            ORDER BY p.created_at DESC
+        `, [category.id]);
+
+        category.products = products;
+
+        res.json(category);
+    } catch (error) {
+        console.error('Get category error:', error);
+        res.status(500).json({ error: '获取分类详情失败' });
+    }
+});
+
+app.post('/api/categories', isAdmin, async (req, res) => {
+    try {
+        const { parent_id = 0, name, sort_order = 0, is_visible = 1 } = req.body;
+
+        if (!name || name.trim() === '') {
+            return res.status(400).json({ error: '分类名称不能为空' });
+        }
+
+        if (parent_id > 0) {
+            const parentCategory = await getQuery('SELECT * FROM categories WHERE id = ?', [parent_id]);
+            if (!parentCategory) {
+                return res.status(400).json({ error: '父分类不存在' });
+            }
+        }
+
+        const result = await runQuery(`
+            INSERT INTO categories (parent_id, name, sort_order, is_visible)
+            VALUES (?, ?, ?, ?)
+        `, [parent_id, name.trim(), parseInt(sort_order) || 0, is_visible ? 1 : 0]);
+
+        res.json({
+            success: true,
+            category_id: result.lastID,
+            message: '分类创建成功'
+        });
+    } catch (error) {
+        console.error('Create category error:', error);
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '分类名称已存在' });
+        } else {
+            res.status(500).json({ error: '创建分类失败' });
+        }
+    }
+});
+
+app.put('/api/categories/:id', isAdmin, async (req, res) => {
+    try {
+        const categoryId = req.params.id;
+        const { parent_id, name, sort_order, is_visible } = req.body;
+
+        const existingCategory = await getQuery('SELECT * FROM categories WHERE id = ?', [categoryId]);
+        if (!existingCategory) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        if (parent_id !== undefined && parseInt(parent_id) > 0) {
+            if (parseInt(parent_id) === parseInt(categoryId)) {
+                return res.status(400).json({ error: '不能将自己设置为父分类' });
+            }
+            const parentCategory = await getQuery('SELECT * FROM categories WHERE id = ?', [parent_id]);
+            if (!parentCategory) {
+                return res.status(400).json({ error: '父分类不存在' });
+            }
+        }
+
+        const updateFields = [];
+        const updateValues = [];
+
+        if (parent_id !== undefined) {
+            updateFields.push('parent_id = ?');
+            updateValues.push(parseInt(parent_id) || 0);
+        }
+        if (name !== undefined && name.trim() !== '') {
+            updateFields.push('name = ?');
+            updateValues.push(name.trim());
+        }
+        if (sort_order !== undefined) {
+            updateFields.push('sort_order = ?');
+            updateValues.push(parseInt(sort_order) || 0);
+        }
+        if (is_visible !== undefined) {
+            updateFields.push('is_visible = ?');
+            updateValues.push(is_visible ? 1 : 0);
+        }
+
+        if (updateFields.length === 0) {
+            return res.status(400).json({ error: '没有需要更新的字段' });
+        }
+
+        updateValues.push(categoryId);
+
+        await runQuery(`
+            UPDATE categories SET ${updateFields.join(', ')}
+            WHERE id = ?
+        `, updateValues);
+
+        res.json({
+            success: true,
+            message: '分类更新成功'
+        });
+    } catch (error) {
+        console.error('Update category error:', error);
+        if (error.message.includes('UNIQUE constraint')) {
+            res.status(400).json({ error: '分类名称已存在' });
+        } else {
+            res.status(500).json({ error: '更新分类失败' });
+        }
+    }
+});
+
+app.delete('/api/categories/:id', isAdmin, async (req, res) => {
+    try {
+        const categoryId = req.params.id;
+
+        const category = await getQuery('SELECT * FROM categories WHERE id = ?', [categoryId]);
+        if (!category) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        const childCategories = await allQuery('SELECT * FROM categories WHERE parent_id = ?', [categoryId]);
+        if (childCategories.length > 0) {
+            return res.status(400).json({ 
+                error: '请先删除或转移子分类',
+                child_count: childCategories.length
+            });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            await runQuery('DELETE FROM product_categories WHERE category_id = ?', [categoryId]);
+            await runQuery('DELETE FROM categories WHERE id = ?', [categoryId]);
+            await runQuery('COMMIT');
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+
+        res.json({
+            success: true,
+            message: '分类删除成功'
+        });
+    } catch (error) {
+        console.error('Delete category error:', error);
+        res.status(500).json({ error: '删除分类失败' });
+    }
+});
+
+app.get('/api/products/:id/categories', async (req, res) => {
+    try {
+        const productId = req.params.id;
+
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        const categories = await allQuery(`
+            SELECT c.*
+            FROM categories c
+            JOIN product_categories pc ON c.id = pc.category_id
+            WHERE pc.product_id = ?
+            ORDER BY c.sort_order ASC
+        `, [productId]);
+
+        res.json(categories);
+    } catch (error) {
+        console.error('Get product categories error:', error);
+        res.status(500).json({ error: '获取商品分类失败' });
+    }
+});
+
+app.post('/api/products/:id/categories', isAdmin, async (req, res) => {
+    try {
+        const productId = req.params.id;
+        const { category_ids } = req.body;
+
+        if (!category_ids || !Array.isArray(category_ids) || category_ids.length === 0) {
+            return res.status(400).json({ error: '请选择分类' });
+        }
+
+        const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
+        if (!product) {
+            return res.status(404).json({ error: '商品不存在' });
+        }
+
+        const validCategories = await allQuery(
+            `SELECT id FROM categories WHERE id IN (${category_ids.map(() => '?').join(',')})`,
+            category_ids
+        );
+
+        if (validCategories.length !== category_ids.length) {
+            return res.status(400).json({ error: '部分分类不存在' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            for (const categoryId of category_ids) {
+                await runQuery(`
+                    INSERT OR IGNORE INTO product_categories (product_id, category_id)
+                    VALUES (?, ?)
+                `, [productId, categoryId]);
+            }
+            await runQuery('COMMIT');
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+
+        res.json({
+            success: true,
+            message: '分类关联成功'
+        });
+    } catch (error) {
+        console.error('Add product categories error:', error);
+        res.status(500).json({ error: '关联分类失败' });
+    }
+});
+
+app.delete('/api/products/:id/categories/:category_id', isAdmin, async (req, res) => {
+    try {
+        const productId = req.params.id;
+        const categoryId = req.params.category_id;
+
+        const result = await runQuery(`
+            DELETE FROM product_categories 
+            WHERE product_id = ? AND category_id = ?
+        `, [productId, categoryId]);
+
+        if (result.changes === 0) {
+            return res.status(404).json({ error: '关联不存在' });
+        }
+
+        res.json({
+            success: true,
+            message: '已移除分类关联'
+        });
+    } catch (error) {
+        console.error('Remove product category error:', error);
+        res.status(500).json({ error: '移除分类关联失败' });
+    }
+});
+
+app.put('/api/categories/batch/reorder', isAdmin, async (req, res) => {
+    try {
+        const { orders } = req.body;
+
+        if (!orders || !Array.isArray(orders) || orders.length === 0) {
+            return res.status(400).json({ error: '排序数据为空' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            for (const item of orders) {
+                const { id, sort_order, parent_id } = item;
+                
+                const updateFields = ['sort_order = ?'];
+                const updateValues = [parseInt(sort_order) || 0];
+                
+                if (parent_id !== undefined) {
+                    updateFields.push('parent_id = ?');
+                    updateValues.push(parseInt(parent_id) || 0);
+                }
+                
+                updateValues.push(id);
+                
+                await runQuery(`
+                    UPDATE categories SET ${updateFields.join(', ')}
+                    WHERE id = ?
+                `, updateValues);
+            }
+            
+            await runQuery('COMMIT');
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+
+        res.json({
+            success: true,
+            message: '排序更新成功',
+            count: orders.length
+        });
+    } catch (error) {
+        console.error('Reorder categories error:', error);
+        res.status(500).json({ error: '排序更新失败' });
+    }
+});
+
+app.post('/api/categories/:id/products/batch', isAdmin, async (req, res) => {
+    try {
+        const categoryId = req.params.id;
+        const { product_ids } = req.body;
+
+        if (!product_ids || !Array.isArray(product_ids) || product_ids.length === 0) {
+            return res.status(400).json({ error: '请选择商品' });
+        }
+
+        const category = await getQuery('SELECT * FROM categories WHERE id = ?', [categoryId]);
+        if (!category) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        const validProducts = await allQuery(
+            `SELECT id FROM products WHERE id IN (${product_ids.map(() => '?').join(',')})`,
+            product_ids
+        );
+
+        if (validProducts.length !== product_ids.length) {
+            return res.status(400).json({ error: '部分商品不存在' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            for (const productId of product_ids) {
+                await runQuery(`
+                    INSERT OR IGNORE INTO product_categories (product_id, category_id)
+                    VALUES (?, ?)
+                `, [productId, categoryId]);
+            }
+            await runQuery('COMMIT');
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+
+        res.json({
+            success: true,
+            message: `已批量关联 ${product_ids.length} 个商品到分类`,
+            count: product_ids.length
+        });
+    } catch (error) {
+        console.error('Batch add products to category error:', error);
+        res.status(500).json({ error: '批量关联失败' });
+    }
+});
+
+app.delete('/api/categories/:id/products/batch', isAdmin, async (req, res) => {
+    try {
+        const categoryId = req.params.id;
+        const { product_ids } = req.body;
+
+        if (!product_ids || !Array.isArray(product_ids) || product_ids.length === 0) {
+            return res.status(400).json({ error: '请选择商品' });
+        }
+
+        const placeholders = product_ids.map(() => '?').join(',');
+        const result = await runQuery(`
+            DELETE FROM product_categories 
+            WHERE category_id = ? AND product_id IN (${placeholders})
+        `, [categoryId, ...product_ids]);
+
+        res.json({
+            success: true,
+            message: `已移除 ${result.changes} 个商品的分类关联`,
+            count: result.changes
+        });
+    } catch (error) {
+        console.error('Batch remove products from category error:', error);
+        res.status(500).json({ error: '批量移除失败' });
+    }
+});
+
+app.get('/api/categories/:id/products', async (req, res) => {
+    try {
+        const categoryId = req.params.id;
+        const { include_subcategories = 'false' } = req.query;
+
+        const category = await getQuery('SELECT * FROM categories WHERE id = ?', [categoryId]);
+        if (!category) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        let productIds = new Set();
+
+        if (include_subcategories === 'true') {
+            const getAllChildIds = async (parentId) => {
+                const children = await allQuery('SELECT id FROM categories WHERE parent_id = ?', [parentId]);
+                for (const child of children) {
+                    productIds.add(child.id);
+                    await getAllChildIds(child.id);
+                }
+            };
+            productIds.add(parseInt(categoryId));
+            await getAllChildIds(parseInt(categoryId));
+        } else {
+            productIds.add(parseInt(categoryId));
+        }
+
+        const categoryIdList = Array.from(productIds);
+        const placeholders = categoryIdList.map(() => '?').join(',');
+
+        const products = await allQuery(`
+            SELECT DISTINCT p.*
+            FROM products p
+            JOIN product_categories pc ON p.id = pc.product_id
+            WHERE pc.category_id IN (${placeholders})
+            ORDER BY p.created_at DESC
+        `, categoryIdList);
+
+        res.json(products);
+    } catch (error) {
+        console.error('Get category products error:', error);
+        res.status(500).json({ error: '获取分类商品失败' });
+    }
+});
+
+app.get('/api/products', async (req, res) => {
+    try {
+        const { category_id, include_subcategories = 'false' } = req.query;
+
+        if (!category_id) {
+            const products = await allQuery('SELECT * FROM products ORDER BY created_at DESC');
+            res.json(products);
+            return;
+        }
+
+        const category = await getQuery('SELECT * FROM categories WHERE id = ?', [category_id]);
+        if (!category) {
+            return res.status(404).json({ error: '分类不存在' });
+        }
+
+        let categoryIds = new Set();
+
+        if (include_subcategories === 'true') {
+            const getAllChildIds = async (parentId) => {
+                const children = await allQuery('SELECT id FROM categories WHERE parent_id = ?', [parentId]);
+                for (const child of children) {
+                    categoryIds.add(child.id);
+                    await getAllChildIds(child.id);
+                }
+            };
+            categoryIds.add(parseInt(category_id));
+            await getAllChildIds(parseInt(category_id));
+        } else {
+            categoryIds.add(parseInt(category_id));
+        }
+
+        const categoryIdList = Array.from(categoryIds);
+        const placeholders = categoryIdList.map(() => '?').join(',');
+
+        const products = await allQuery(`
+            SELECT DISTINCT p.*
+            FROM products p
+            JOIN product_categories pc ON p.id = pc.product_id
+            WHERE pc.category_id IN (${placeholders})
+            ORDER BY p.created_at DESC
+        `, categoryIdList);
+
+        res.json(products);
+    } catch (error) {
+        console.error('Get products error:', error);
+        res.status(500).json({ error: '获取商品列表失败' });
     }
 });
 

@@ -45,6 +45,30 @@ async function initDatabase() {
   `);
 
   await runQuery(`
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      parent_id INTEGER DEFAULT 0,
+      name TEXT NOT NULL,
+      sort_order INTEGER DEFAULT 0,
+      is_visible INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (parent_id) REFERENCES categories(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS product_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      category_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      FOREIGN KEY (category_id) REFERENCES categories(id),
+      UNIQUE(product_id, category_id)
+    )
+  `);
+
+  await runQuery(`
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -92,6 +116,26 @@ async function initDatabase() {
       INSERT INTO users (username, password, balance, is_admin)
       VALUES (?, ?, ?, ?)
     `, ['admin', hashedPassword, 0, 1]);
+  }
+
+  const sampleCategories = await getQuery('SELECT COUNT(*) as count FROM categories');
+  if (sampleCategories.count === 0) {
+    const categories = [
+      { parent_id: 0, name: '电子产品', sort_order: 1, is_visible: 1 },
+      { parent_id: 0, name: '数码配件', sort_order: 2, is_visible: 1 },
+      { parent_id: 1, name: '智能手机', sort_order: 1, is_visible: 1 },
+      { parent_id: 1, name: '平板电脑', sort_order: 2, is_visible: 1 },
+      { parent_id: 2, name: '耳机', sort_order: 1, is_visible: 1 },
+      { parent_id: 2, name: '键盘', sort_order: 2, is_visible: 1 },
+      { parent_id: 2, name: '智能穿戴', sort_order: 3, is_visible: 1 }
+    ];
+
+    for (const c of categories) {
+      await runQuery(`
+        INSERT INTO categories (parent_id, name, sort_order, is_visible)
+        VALUES (?, ?, ?, ?)
+      `, [c.parent_id, c.name, c.sort_order, c.is_visible]);
+    }
   }
 
   const sampleProducts = await getQuery('SELECT COUNT(*) as count FROM products');
