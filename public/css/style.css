@@ -1433,6 +1433,27 @@ body {
     border: 2px solid #667eea !important;
 }
 
+.drop-inside-disabled {
+    background: rgba(231, 76, 60, 0.1) !important;
+    border: 2px dashed #e74c3c !important;
+    position: relative;
+}
+
+.drop-inside-disabled::after {
+    content: '同级分类请拖到上方或下方';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: #e74c3c;
+    color: white;
+    padding: 4px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    z-index: 100;
+}
+
 .admin-category-card.tree-item {
     margin-left: 20px;
     padding-left: 30px;

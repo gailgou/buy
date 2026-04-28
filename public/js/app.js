@@ -1217,6 +1217,7 @@ function renderShopCategoryTree() {
             const hasChildren = item.children && item.children.length > 0;
             const isActive = currentCategoryId === item.id;
             const marginLeft = level * 20;
+            const productCount = item.total_product_count !== undefined ? item.total_product_count : (item.product_count || 0);
             
             return `
                 <div class="category-item ${isActive ? 'active' : ''}" 
@@ -1226,7 +1227,7 @@ function renderShopCategoryTree() {
                         ${hasChildren ? '▼' : ''}
                     </span>
                     <span class="category-name">${item.name}</span>
-                    <span class="category-count">(${item.product_count || 0})</span>
+                    <span class="category-count">(${productCount})</span>
                 </div>
                 ${hasChildren ? `<div class="category-children" id="category-children-${item.id}">${renderTree(item.children, level + 1)}</div>` : ''}
             `;
@@ -1937,7 +1938,7 @@ async function removeSingleAssociation(productId) {
 }
 
 let draggedItem = null;
-let dropIndicator = null;
+let currentDragState = null;
 
 function setupDragAndDrop() {
     const treeContainer = document.getElementById('admin-category-tree');
@@ -1946,6 +1947,12 @@ function setupDragAndDrop() {
     const items = treeContainer.querySelectorAll('.tree-item');
 
     items.forEach(item => {
+        item.removeEventListener('dragstart', handleDragStart);
+        item.removeEventListener('dragend', handleDragEnd);
+        item.removeEventListener('dragover', handleDragOver);
+        item.removeEventListener('dragleave', handleDragLeave);
+        item.removeEventListener('drop', handleDrop);
+        
         item.addEventListener('dragstart', handleDragStart);
         item.addEventListener('dragend', handleDragEnd);
         item.addEventListener('dragover', handleDragOver);
@@ -1957,38 +1964,71 @@ function setupDragAndDrop() {
 function handleDragStart(e) {
     draggedItem = e.currentTarget;
     draggedItem.classList.add('dragging');
+    
+    const draggedId = parseInt(draggedItem.dataset.categoryId);
+    const draggedParentId = parseInt(draggedItem.dataset.parentId);
+    
+    currentDragState = {
+        draggedId: draggedId,
+        draggedParentId: draggedParentId,
+        targetId: null,
+        targetParentId: null,
+        position: null
+    };
+    
     e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', draggedItem.dataset.categoryId);
+    e.dataTransfer.setData('text/plain', draggedId.toString());
+    
+    setTimeout(() => {
+        if (draggedItem) {
+            draggedItem.style.opacity = '0.5';
+        }
+    }, 0);
 }
 
 function handleDragEnd(e) {
     if (draggedItem) {
         draggedItem.classList.remove('dragging');
+        draggedItem.style.opacity = '';
         draggedItem = null;
     }
     
-    if (dropIndicator) {
-        dropIndicator.remove();
-        dropIndicator = null;
-    }
-
-    document.querySelectorAll('.drop-before, .drop-after, .drop-inside').forEach(el => {
-        el.classList.remove('drop-before', 'drop-after', 'drop-inside');
+    currentDragState = null;
+    
+    document.querySelectorAll('.drop-before, .drop-after, .drop-inside, .drop-inside-disabled').forEach(el => {
+        el.classList.remove('drop-before', 'drop-after', 'drop-inside', 'drop-inside-disabled');
     });
+}
+
+function getCategoryLevel(categoryId) {
+    let level = 0;
+    let currentId = categoryId;
+    
+    while (true) {
+        const category = categoriesData.flat.find(c => c.id === currentId);
+        if (!category || category.parent_id === 0) break;
+        level++;
+        currentId = category.parent_id;
+    }
+    
+    return level;
 }
 
 function handleDragOver(e) {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
     
-    if (!draggedItem) return;
+    if (!draggedItem || !currentDragState) return;
     
     const targetItem = e.currentTarget;
     
     if (targetItem === draggedItem) return;
     
-    const draggedId = parseInt(draggedItem.dataset.categoryId);
+    const draggedId = currentDragState.draggedId;
+    const draggedParentId = currentDragState.draggedParentId;
+    
     const targetId = parseInt(targetItem.dataset.categoryId);
+    const targetParentId = parseInt(targetItem.dataset.parentId);
     
     if (isDescendant(draggedId, targetId)) {
         return;
@@ -1998,59 +2038,77 @@ function handleDragOver(e) {
     const y = e.clientY - rect.top;
     const height = rect.height;
     
-    document.querySelectorAll('.drop-before, .drop-after, .drop-inside').forEach(el => {
-        el.classList.remove('drop-before', 'drop-after', 'drop-inside');
+    const draggedLevel = getCategoryLevel(draggedId);
+    const targetLevel = getCategoryLevel(targetId);
+    const isSameLevel = (draggedParentId === targetParentId);
+    
+    document.querySelectorAll('.drop-before, .drop-after, .drop-inside, .drop-inside-disabled').forEach(el => {
+        el.classList.remove('drop-before', 'drop-after', 'drop-inside', 'drop-inside-disabled');
     });
     
-    if (y < height * 0.25) {
+    let position;
+    
+    if (y < height * 0.33) {
+        position = 'before';
         targetItem.classList.add('drop-before');
-    } else if (y > height * 0.75) {
+    } else if (y > height * 0.67) {
+        position = 'after';
         targetItem.classList.add('drop-after');
     } else {
-        targetItem.classList.add('drop-inside');
+        if (isSameLevel) {
+            position = 'inside-disabled';
+            targetItem.classList.add('drop-inside-disabled');
+        } else {
+            position = 'inside';
+            targetItem.classList.add('drop-inside');
+        }
     }
+    
+    currentDragState.targetId = targetId;
+    currentDragState.targetParentId = targetParentId;
+    currentDragState.position = position;
 }
 
 function handleDragLeave(e) {
-    e.currentTarget.classList.remove('drop-before', 'drop-after', 'drop-inside');
+    e.currentTarget.classList.remove('drop-before', 'drop-after', 'drop-inside', 'drop-inside-disabled');
 }
 
 async function handleDrop(e) {
     e.preventDefault();
     
-    if (!draggedItem) return;
+    if (!draggedItem || !currentDragState) return;
     
-    const targetItem = e.currentTarget;
-    
-    if (targetItem === draggedItem) return;
-    
-    const draggedId = parseInt(draggedItem.dataset.categoryId);
-    const targetId = parseInt(targetItem.dataset.categoryId);
+    const { draggedId, targetId, targetParentId, position } = currentDragState;
     
     if (isDescendant(draggedId, targetId)) {
         showToast('不能将父分类拖入子分类中');
+        handleDragEnd(e);
+        return;
+    }
+    
+    if (position === 'inside-disabled') {
+        showToast('同级分类请拖到上方或下方交换顺序');
+        handleDragEnd(e);
+        return;
+    }
+    
+    let newParentId;
+    let actualPosition;
+    
+    if (position === 'before' || position === 'after') {
+        newParentId = targetParentId;
+        actualPosition = position;
+    } else if (position === 'inside') {
+        newParentId = targetId;
+        actualPosition = 'inside';
+    } else {
+        handleDragEnd(e);
         return;
     }
 
-    const rect = targetItem.getBoundingClientRect();
-    const y = e.clientY - rect.top;
-    const height = rect.height;
+    const success = await updateCategoryPosition(draggedId, newParentId, targetId, actualPosition);
     
-    let newParentId;
-    let position;
-    
-    if (y < height * 0.25) {
-        newParentId = parseInt(targetItem.dataset.parentId);
-        position = 'before';
-    } else if (y > height * 0.75) {
-        newParentId = parseInt(targetItem.dataset.parentId);
-        position = 'after';
-    } else {
-        newParentId = targetId;
-        position = 'inside';
-    }
-
-    await updateCategoryPosition(draggedId, newParentId, targetId, position);
+    handleDragEnd(e);
 }
 
 function isDescendant(ancestorId, descendantId) {
@@ -2070,69 +2128,56 @@ function isDescendant(ancestorId, descendantId) {
 
 async function updateCategoryPosition(draggedId, newParentId, targetId, position) {
     const draggedCategory = categoriesData.flat.find(c => c.id === draggedId);
-    if (!draggedCategory) return;
+    if (!draggedCategory) return false;
 
     const oldParentId = draggedCategory.parent_id;
     
-    let sameParentItems;
-    if (position === 'inside') {
-        sameParentItems = categoriesData.flat.filter(c => c.parent_id === newParentId);
-    } else {
-        sameParentItems = categoriesData.flat.filter(c => c.parent_id === newParentId);
+    let orders = [];
+    
+    if (oldParentId !== newParentId) {
+        const oldSiblings = categoriesData.flat.filter(c => c.parent_id === oldParentId && c.id !== draggedId);
+        oldSiblings.sort((a, b) => a.sort_order - b.sort_order);
+        oldSiblings.forEach((sibling, index) => {
+            sibling.sort_order = index;
+            orders.push({ id: sibling.id, sort_order: index });
+        });
     }
     
-    sameParentItems.sort((a, b) => a.sort_order - b.sort_order);
+    const newSiblings = categoriesData.flat.filter(c => c.parent_id === newParentId && c.id !== draggedId);
+    newSiblings.sort((a, b) => a.sort_order - b.sort_order);
     
-    let targetIndex = sameParentItems.findIndex(c => c.id === targetId);
-    
-    const orders = [];
+    let insertIndex;
     
     if (position === 'inside') {
-        draggedCategory.parent_id = newParentId;
-        draggedCategory.sort_order = 0;
-        orders.push({ id: draggedId, parent_id: newParentId, sort_order: 0 });
-        
-        const children = categoriesData.flat.filter(c => c.parent_id === newParentId && c.id !== draggedId);
-        children.forEach((child, index) => {
-            child.sort_order = index + 1;
-            orders.push({ id: child.id, sort_order: index + 1 });
-        });
+        insertIndex = 0;
     } else {
-        if (position === 'after') {
-            targetIndex += 1;
+        insertIndex = newSiblings.findIndex(c => c.id === targetId);
+        if (insertIndex === -1) {
+            insertIndex = newSiblings.length;
+        } else if (position === 'after') {
+            insertIndex += 1;
         }
-        
-        let newSameParentItems = sameParentItems.filter(c => c.id !== draggedId);
-        
-        if (oldParentId !== newParentId) {
-            draggedCategory.parent_id = newParentId;
-            const oldSiblings = categoriesData.flat.filter(c => c.parent_id === oldParentId);
-            oldSiblings.sort((a, b) => a.sort_order - b.sort_order);
-            oldSiblings.forEach((sibling, index) => {
-                if (sibling.id !== draggedId) {
-                    sibling.sort_order = index;
-                    orders.push({ id: sibling.id, sort_order: index });
-                }
+    }
+    
+    newSiblings.splice(insertIndex, 0, { ...draggedCategory, parent_id: newParentId });
+    
+    newSiblings.forEach((item, index) => {
+        item.sort_order = index;
+        if (item.id === draggedId) {
+            orders.push({ 
+                id: item.id, 
+                parent_id: newParentId, 
+                sort_order: index 
             });
         } else {
-            newSameParentItems = sameParentItems.filter(c => c.id !== draggedId);
-        }
-        
-        newSameParentItems.splice(targetIndex, 0, draggedCategory);
-        
-        newSameParentItems.forEach((item, index) => {
-            item.sort_order = index;
-            if (item.id === draggedId) {
-                orders.push({ 
-                    id: item.id, 
-                    parent_id: newParentId, 
-                    sort_order: index 
-                });
+            const existingOrder = orders.find(o => o.id === item.id);
+            if (existingOrder) {
+                existingOrder.sort_order = index;
             } else {
                 orders.push({ id: item.id, sort_order: index });
             }
-        });
-    }
+        }
+    });
 
     try {
         const response = await fetch('/api/categories/batch/reorder', {
@@ -2144,12 +2189,23 @@ async function updateCategoryPosition(draggedId, newParentId, targetId, position
         if (response.ok) {
             await loadCategoriesForAdmin();
             await loadCategoriesForShop();
-            showToast('排序更新成功！');
+            
+            let message = '排序更新成功！';
+            if (position === 'inside') {
+                const targetCategory = categoriesData.flat.find(c => c.id === newParentId);
+                if (targetCategory) {
+                    message = `已将分类设为「${targetCategory.name}」的子分类`;
+                }
+            }
+            showToast(message);
+            return true;
         } else {
             const data = await response.json();
             showToast(data.error || '排序更新失败');
+            return false;
         }
     } catch (error) {
         showToast('排序更新失败，请重试');
+        return false;
     }
 }
