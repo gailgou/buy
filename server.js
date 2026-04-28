@@ -770,10 +770,11 @@ app.post('/api/image-search', searchUpload.single('image'), async (req, res) => 
 
         await generateFeaturesForAllProducts();
 
-        const queryFeatures = await extractImageFeatures(req.file.path);
+        const queryResult = await extractImageFeatures(req.file.path);
         
         const searchResult = await searchSimilarProducts(
-            queryFeatures, 
+            queryResult.vector, 
+            queryResult.phash,
             threshold, 
             maxResults
         );
@@ -810,8 +811,6 @@ app.post('/api/image-search-by-product/:productId', async (req, res) => {
 
         const productId = req.params.productId;
         
-        await generateFeaturesForAllProducts();
-
         const product = await getQuery('SELECT * FROM products WHERE id = ?', [productId]);
         if (!product) {
             return res.status(404).json({ error: '商品不存在' });
@@ -820,16 +819,40 @@ app.post('/api/image-search-by-product/:productId', async (req, res) => {
         const threshold = parseFloat(await getSystemConfig('similarity_threshold', '0.7'));
         const maxResults = parseInt(await getSystemConfig('max_search_results', '20'));
 
-        const { getProductFeatures, addNoise } = require('./imageSearch');
-        let queryFeatures = await getProductFeatures(productId);
+        let queryVector = null;
+        let queryPHash = null;
         
-        if (!queryFeatures) {
-            queryFeatures = generateFeatureVector(productId + '-' + product.name);
-            await saveProductFeatures(productId, queryFeatures);
+        const featureResult = await getQuery(
+            'SELECT feature_vector, phash FROM product_features WHERE product_id = ?',
+            [productId]
+        );
+        
+        if (featureResult && featureResult.phash) {
+            queryVector = JSON.parse(featureResult.feature_vector);
+            queryPHash = featureResult.phash;
+        } else if (product.image) {
+            let imagePath = null;
+            if (product.image.startsWith('/uploads/')) {
+                imagePath = path.join(__dirname, 'public', product.image);
+            }
+            
+            if (imagePath && fs.existsSync(imagePath)) {
+                const extractResult = await extractImageFeatures(imagePath);
+                queryVector = extractResult.vector;
+                queryPHash = extractResult.phash;
+                await saveProductFeatures(parseInt(productId), queryVector, queryPHash);
+            } else {
+                queryVector = generateFeatureVector(productId + '-' + product.name);
+                await saveProductFeatures(parseInt(productId), queryVector, null);
+            }
+        } else {
+            queryVector = generateFeatureVector(productId + '-' + product.name);
+            await saveProductFeatures(parseInt(productId), queryVector, null);
         }
 
         const searchResult = await searchSimilarProducts(
-            queryFeatures, 
+            queryVector, 
+            queryPHash,
             threshold, 
             maxResults + 1
         );

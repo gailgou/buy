@@ -90,12 +90,23 @@ async function initDatabase() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       product_id INTEGER NOT NULL,
       feature_vector TEXT NOT NULL,
+      phash TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (product_id) REFERENCES products(id),
       UNIQUE(product_id)
     )
   `);
+
+  const columns = await allQuery("PRAGMA table_info(product_features)");
+  const hasPhash = columns.some(col => col.name === 'phash');
+  if (!hasPhash) {
+    try {
+      await runQuery('ALTER TABLE product_features ADD COLUMN phash TEXT');
+    } catch (e) {
+      console.log('Failed to add phash column, table might need migration');
+    }
+  }
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS search_records (
