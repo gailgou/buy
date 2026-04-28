@@ -1343,6 +1343,113 @@ body {
     font-weight: 600;
 }
 
+.tree-container {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.tree-item {
+    cursor: grab;
+    position: relative;
+}
+
+.tree-item:active {
+    cursor: grabbing;
+}
+
+.tree-drag-handle {
+    position: absolute;
+    left: -5px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    cursor: grab;
+    opacity: 0.6;
+    transition: opacity 0.2s;
+}
+
+.tree-item:hover .tree-drag-handle {
+    opacity: 1;
+}
+
+.drag-icon {
+    font-size: 14px;
+    color: #999;
+}
+
+.tree-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    font-size: 10px;
+    color: #667eea;
+    cursor: pointer;
+    flex-shrink: 0;
+    user-select: none;
+    transition: transform 0.2s;
+}
+
+.tree-toggle:hover {
+    color: #5a67d8;
+}
+
+.tree-children {
+    margin-left: 30px;
+    padding-left: 15px;
+    border-left: 2px dashed #e9ecef;
+}
+
+.root-badge {
+    background: rgba(102, 126, 234, 0.15);
+    color: #667eea;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.tree-item.dragging {
+    opacity: 0.5;
+    border: 2px dashed #667eea;
+}
+
+.drop-before {
+    border-top: 3px solid #667eea !important;
+}
+
+.drop-after {
+    border-bottom: 3px solid #667eea !important;
+}
+
+.drop-inside {
+    background: rgba(102, 126, 234, 0.15) !important;
+    border: 2px solid #667eea !important;
+}
+
+.admin-category-card.tree-item {
+    margin-left: 20px;
+    padding-left: 30px;
+}
+
+@media (max-width: 768px) {
+    .admin-category-card.tree-item {
+        margin-left: 10px;
+        padding-left: 25px;
+    }
+
+    .tree-children {
+        margin-left: 15px;
+        padding-left: 10px;
+    }
+}
+
 .product-list-header {
     display: flex;
     justify-content: space-between;

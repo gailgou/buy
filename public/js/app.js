@@ -1361,19 +1361,75 @@ function switchAdminTab(tab) {
 
 function renderAdminCategoryList() {
     const container = document.getElementById('admin-category-list');
-    let categories = [...categoriesData.flat];
-
+    
+    let filteredTree = categoriesData.tree;
+    
     if (adminCategoryFilter.search) {
         const keyword = adminCategoryFilter.search.toLowerCase();
-        categories = categories.filter(c => c.name.toLowerCase().includes(keyword));
+        const matchedIds = new Set();
+        
+        categoriesData.flat.forEach(c => {
+            if (c.name.toLowerCase().includes(keyword)) {
+                matchedIds.add(c.id);
+                const addParentIds = (id) => {
+                    const category = categoriesData.flat.find(c => c.id === id);
+                    if (category && category.parent_id > 0) {
+                        matchedIds.add(category.parent_id);
+                        addParentIds(category.parent_id);
+                    }
+                };
+                addParentIds(c.id);
+            }
+        });
+        
+        if (matchedIds.size === 0) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="icon">📁</div>
+                    <p>未找到匹配的分类</p>
+                </div>
+            `;
+            return;
+        }
+        
+        const filteredFlat = categoriesData.flat.filter(c => matchedIds.has(c.id));
+        
+        const buildFilteredTree = (items, parentId = 0) => {
+            const result = [];
+            for (const item of items) {
+                if (item.parent_id === parentId) {
+                    const children = buildFilteredTree(items, item.id);
+                    if (children.length > 0) {
+                        item = { ...item, children };
+                    }
+                    result.push(item);
+                }
+            }
+            return result;
+        };
+        
+        filteredTree = buildFilteredTree(filteredFlat);
     }
-
+    
     if (adminCategoryFilter.visibility !== '') {
         const isVisible = adminCategoryFilter.visibility === '1';
-        categories = categories.filter(c => c.is_visible === (isVisible ? 1 : 0));
+        const filterByVisibility = (items) => {
+            const result = [];
+            for (const item of items) {
+                if (item.is_visible === (isVisible ? 1 : 0)) {
+                    const newItem = { ...item };
+                    if (item.children && item.children.length > 0) {
+                        newItem.children = filterByVisibility(item.children);
+                    }
+                    result.push(newItem);
+                }
+            }
+            return result;
+        };
+        filteredTree = filterByVisibility(filteredTree);
     }
 
-    if (categories.length === 0) {
+    if (!filteredTree || filteredTree.length === 0) {
         container.innerHTML = `
             <div class="empty-state">
                 <div class="icon">📁</div>
@@ -1383,33 +1439,73 @@ function renderAdminCategoryList() {
         return;
     }
 
-    const getParentName = (parentId) => {
-        if (parentId === 0) return '无';
-        const parent = categoriesData.flat.find(c => c.id === parentId);
-        return parent ? parent.name : '未知';
+    const renderTree = (items, level = 0) => {
+        return items.map(item => {
+            const hasChildren = item.children && item.children.length > 0;
+            const marginLeft = level * 30;
+            
+            return `
+                <div class="admin-category-card tree-item" 
+                     data-category-id="${item.id}" 
+                     data-parent-id="${item.parent_id}"
+                     draggable="true"
+                     style="margin-left: ${marginLeft}px;">
+                    <div class="tree-drag-handle">
+                        <span class="drag-icon">☰</span>
+                    </div>
+                    <div class="category-info">
+                        <div class="category-main">
+                            <span class="tree-toggle" onclick="event.stopPropagation(); toggleAdminCategoryExpand(this, ${item.id})">
+                                ${hasChildren ? '▼' : ''}
+                            </span>
+                            <h4 class="category-name">${item.name}</h4>
+                            <span class="category-badge ${item.is_visible ? 'visible' : 'hidden'}">
+                                ${item.is_visible ? '显示' : '隐藏'}
+                            </span>
+                        </div>
+                        <div class="category-meta">
+                            ${item.parent_id === 0 ? '<span class="root-badge">一级分类</span>' : ''}
+                            <span class="product-count-badge">
+                                商品数: ${item.total_product_count || item.product_count || 0}
+                                ${item.total_product_count && item.total_product_count !== item.product_count ? 
+                                    `(含子分类: ${item.product_count || 0})` : ''}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="category-actions">
+                        <button class="btn btn-secondary btn-small" onclick="editCategory(${item.id})">编辑</button>
+                        <button class="btn btn-danger btn-small" onclick="deleteCategory(${item.id}, '${item.name}', ${item.total_product_count || item.product_count || 0})">删除</button>
+                    </div>
+                </div>
+                ${hasChildren ? `
+                    <div class="tree-children" id="admin-tree-children-${item.id}">
+                        ${renderTree(item.children, level + 1)}
+                    </div>
+                ` : ''}
+            `;
+        }).join('');
     };
 
-    container.innerHTML = categories.map(category => `
-        <div class="admin-category-card">
-            <div class="category-info">
-                <div class="category-main">
-                    <h4 class="category-name">${category.name}</h4>
-                    <span class="category-badge ${category.is_visible ? 'visible' : 'hidden'}">
-                        ${category.is_visible ? '显示' : '隐藏'}
-                    </span>
-                </div>
-                <div class="category-meta">
-                    <span>父级: ${getParentName(category.parent_id)}</span>
-                    <span>排序: ${category.sort_order}</span>
-                    <span class="product-count-badge">商品数: ${category.product_count || 0}</span>
-                </div>
-            </div>
-            <div class="category-actions">
-                <button class="btn btn-secondary btn-small" onclick="editCategory(${category.id})">编辑</button>
-                <button class="btn btn-danger btn-small" onclick="deleteCategory(${category.id}, '${category.name}', ${category.product_count || 0})">删除</button>
-            </div>
+    container.innerHTML = `
+        <div class="tree-container" id="admin-category-tree">
+            ${renderTree(filteredTree)}
         </div>
-    `).join('');
+    `;
+
+    setupDragAndDrop();
+}
+
+function toggleAdminCategoryExpand(element, categoryId) {
+    const childrenContainer = document.getElementById(`admin-tree-children-${categoryId}`);
+    if (childrenContainer) {
+        if (childrenContainer.style.display === 'none') {
+            childrenContainer.style.display = 'block';
+            element.textContent = '▼';
+        } else {
+            childrenContainer.style.display = 'none';
+            element.textContent = '▶';
+        }
+    }
 }
 
 function populateParentCategorySelect() {
@@ -1447,7 +1543,6 @@ function filterAdminCategoriesByVisibility(visibility) {
 function clearCategoryForm() {
     document.getElementById('edit-category-id').value = '';
     document.getElementById('category-name').value = '';
-    document.getElementById('category-sort-order').value = '0';
     document.getElementById('category-is-visible').value = '1';
     document.getElementById('add-category-title').textContent = '新建分类';
     populateParentCategorySelect();
@@ -1463,7 +1558,6 @@ async function editCategory(categoryId) {
             const category = await response.json();
             document.getElementById('edit-category-id').value = category.id;
             document.getElementById('category-name').value = category.name;
-            document.getElementById('category-sort-order').value = category.sort_order;
             document.getElementById('category-is-visible').value = category.is_visible ? '1' : '0';
             document.getElementById('add-category-title').textContent = '编辑分类';
             
@@ -1483,7 +1577,6 @@ async function handleAddCategory(e) {
     const editId = document.getElementById('edit-category-id').value;
     const name = document.getElementById('category-name').value.trim();
     const parentId = parseInt(document.getElementById('category-parent-id').value) || 0;
-    const sortOrder = parseInt(document.getElementById('category-sort-order').value) || 0;
     const isVisible = document.getElementById('category-is-visible').value === '1';
 
     if (!name) {
@@ -1495,15 +1588,16 @@ async function handleAddCategory(e) {
         const url = editId ? `/api/categories/${editId}` : '/api/categories';
         const method = editId ? 'PUT' : 'POST';
         
+        const body = {
+            parent_id: parentId,
+            name: name,
+            is_visible: isVisible
+        };
+        
         const response = await fetch(url, {
             method: method,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                parent_id: parentId,
-                name: name,
-                sort_order: sortOrder,
-                is_visible: isVisible
-            })
+            body: JSON.stringify(body)
         });
         
         const data = await response.json();
@@ -1839,5 +1933,223 @@ async function removeSingleAssociation(productId) {
         }
     } catch (error) {
         showToast('移除失败，请重试');
+    }
+}
+
+let draggedItem = null;
+let dropIndicator = null;
+
+function setupDragAndDrop() {
+    const treeContainer = document.getElementById('admin-category-tree');
+    if (!treeContainer) return;
+
+    const items = treeContainer.querySelectorAll('.tree-item');
+
+    items.forEach(item => {
+        item.addEventListener('dragstart', handleDragStart);
+        item.addEventListener('dragend', handleDragEnd);
+        item.addEventListener('dragover', handleDragOver);
+        item.addEventListener('dragleave', handleDragLeave);
+        item.addEventListener('drop', handleDrop);
+    });
+}
+
+function handleDragStart(e) {
+    draggedItem = e.currentTarget;
+    draggedItem.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', draggedItem.dataset.categoryId);
+}
+
+function handleDragEnd(e) {
+    if (draggedItem) {
+        draggedItem.classList.remove('dragging');
+        draggedItem = null;
+    }
+    
+    if (dropIndicator) {
+        dropIndicator.remove();
+        dropIndicator = null;
+    }
+
+    document.querySelectorAll('.drop-before, .drop-after, .drop-inside').forEach(el => {
+        el.classList.remove('drop-before', 'drop-after', 'drop-inside');
+    });
+}
+
+function handleDragOver(e) {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    
+    if (!draggedItem) return;
+    
+    const targetItem = e.currentTarget;
+    
+    if (targetItem === draggedItem) return;
+    
+    const draggedId = parseInt(draggedItem.dataset.categoryId);
+    const targetId = parseInt(targetItem.dataset.categoryId);
+    
+    if (isDescendant(draggedId, targetId)) {
+        return;
+    }
+
+    const rect = targetItem.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    const height = rect.height;
+    
+    document.querySelectorAll('.drop-before, .drop-after, .drop-inside').forEach(el => {
+        el.classList.remove('drop-before', 'drop-after', 'drop-inside');
+    });
+    
+    if (y < height * 0.25) {
+        targetItem.classList.add('drop-before');
+    } else if (y > height * 0.75) {
+        targetItem.classList.add('drop-after');
+    } else {
+        targetItem.classList.add('drop-inside');
+    }
+}
+
+function handleDragLeave(e) {
+    e.currentTarget.classList.remove('drop-before', 'drop-after', 'drop-inside');
+}
+
+async function handleDrop(e) {
+    e.preventDefault();
+    
+    if (!draggedItem) return;
+    
+    const targetItem = e.currentTarget;
+    
+    if (targetItem === draggedItem) return;
+    
+    const draggedId = parseInt(draggedItem.dataset.categoryId);
+    const targetId = parseInt(targetItem.dataset.categoryId);
+    
+    if (isDescendant(draggedId, targetId)) {
+        showToast('不能将父分类拖入子分类中');
+        return;
+    }
+
+    const rect = targetItem.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    const height = rect.height;
+    
+    let newParentId;
+    let position;
+    
+    if (y < height * 0.25) {
+        newParentId = parseInt(targetItem.dataset.parentId);
+        position = 'before';
+    } else if (y > height * 0.75) {
+        newParentId = parseInt(targetItem.dataset.parentId);
+        position = 'after';
+    } else {
+        newParentId = targetId;
+        position = 'inside';
+    }
+
+    await updateCategoryPosition(draggedId, newParentId, targetId, position);
+}
+
+function isDescendant(ancestorId, descendantId) {
+    if (ancestorId === descendantId) return false;
+    
+    const checkDescendant = (parentId) => {
+        const children = categoriesData.flat.filter(c => c.parent_id === parentId);
+        for (const child of children) {
+            if (child.id === descendantId) return true;
+            if (checkDescendant(child.id)) return true;
+        }
+        return false;
+    };
+    
+    return checkDescendant(ancestorId);
+}
+
+async function updateCategoryPosition(draggedId, newParentId, targetId, position) {
+    const draggedCategory = categoriesData.flat.find(c => c.id === draggedId);
+    if (!draggedCategory) return;
+
+    const oldParentId = draggedCategory.parent_id;
+    
+    let sameParentItems;
+    if (position === 'inside') {
+        sameParentItems = categoriesData.flat.filter(c => c.parent_id === newParentId);
+    } else {
+        sameParentItems = categoriesData.flat.filter(c => c.parent_id === newParentId);
+    }
+    
+    sameParentItems.sort((a, b) => a.sort_order - b.sort_order);
+    
+    let targetIndex = sameParentItems.findIndex(c => c.id === targetId);
+    
+    const orders = [];
+    
+    if (position === 'inside') {
+        draggedCategory.parent_id = newParentId;
+        draggedCategory.sort_order = 0;
+        orders.push({ id: draggedId, parent_id: newParentId, sort_order: 0 });
+        
+        const children = categoriesData.flat.filter(c => c.parent_id === newParentId && c.id !== draggedId);
+        children.forEach((child, index) => {
+            child.sort_order = index + 1;
+            orders.push({ id: child.id, sort_order: index + 1 });
+        });
+    } else {
+        if (position === 'after') {
+            targetIndex += 1;
+        }
+        
+        let newSameParentItems = sameParentItems.filter(c => c.id !== draggedId);
+        
+        if (oldParentId !== newParentId) {
+            draggedCategory.parent_id = newParentId;
+            const oldSiblings = categoriesData.flat.filter(c => c.parent_id === oldParentId);
+            oldSiblings.sort((a, b) => a.sort_order - b.sort_order);
+            oldSiblings.forEach((sibling, index) => {
+                if (sibling.id !== draggedId) {
+                    sibling.sort_order = index;
+                    orders.push({ id: sibling.id, sort_order: index });
+                }
+            });
+        } else {
+            newSameParentItems = sameParentItems.filter(c => c.id !== draggedId);
+        }
+        
+        newSameParentItems.splice(targetIndex, 0, draggedCategory);
+        
+        newSameParentItems.forEach((item, index) => {
+            item.sort_order = index;
+            if (item.id === draggedId) {
+                orders.push({ 
+                    id: item.id, 
+                    parent_id: newParentId, 
+                    sort_order: index 
+                });
+            } else {
+                orders.push({ id: item.id, sort_order: index });
+            }
+        });
+    }
+
+    try {
+        const response = await fetch('/api/categories/batch/reorder', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orders })
+        });
+        
+        if (response.ok) {
+            await loadCategoriesForAdmin();
+            await loadCategoriesForShop();
+            showToast('排序更新成功！');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '排序更新失败');
+        }
+    } catch (error) {
+        showToast('排序更新失败，请重试');
     }
 }

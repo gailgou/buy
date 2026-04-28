@@ -700,6 +700,34 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
     }
 });
 
+async function getAllChildCategoryIds(categoryId, allCategories) {
+    const ids = new Set([categoryId]);
+    
+    const getChildren = (parentId) => {
+        const children = allCategories.filter(c => c.parent_id === parentId);
+        for (const child of children) {
+            ids.add(child.id);
+            getChildren(child.id);
+        }
+    };
+    
+    getChildren(categoryId);
+    return Array.from(ids);
+}
+
+async function calculateProductCountWithChildren(categoryId, allCategories) {
+    const categoryIds = await getAllChildCategoryIds(categoryId, allCategories);
+    
+    const placeholders = categoryIds.map(() => '?').join(',');
+    const result = await getQuery(`
+        SELECT COUNT(DISTINCT product_id) as count 
+        FROM product_categories 
+        WHERE category_id IN (${placeholders})
+    `, categoryIds);
+    
+    return result ? result.count : 0;
+}
+
 app.get('/api/categories', async (req, res) => {
     try {
         const { search, is_visible, include_products = 'false' } = req.query;
@@ -725,6 +753,10 @@ app.get('/api/categories', async (req, res) => {
         sql += ' ORDER BY c.sort_order ASC, c.created_at ASC';
 
         const categories = await allQuery(sql, params);
+
+        for (const category of categories) {
+            category.total_product_count = await calculateProductCountWithChildren(category.id, categories);
+        }
 
         if (include_products === 'true') {
             for (const category of categories) {
@@ -1026,6 +1058,53 @@ app.delete('/api/products/:id/categories/:category_id', isAdmin, async (req, res
     } catch (error) {
         console.error('Remove product category error:', error);
         res.status(500).json({ error: '移除分类关联失败' });
+    }
+});
+
+app.put('/api/categories/batch/reorder', isAdmin, async (req, res) => {
+    try {
+        const { orders } = req.body;
+
+        if (!orders || !Array.isArray(orders) || orders.length === 0) {
+            return res.status(400).json({ error: '排序数据为空' });
+        }
+
+        await runQuery('BEGIN TRANSACTION');
+        
+        try {
+            for (const item of orders) {
+                const { id, sort_order, parent_id } = item;
+                
+                const updateFields = ['sort_order = ?'];
+                const updateValues = [parseInt(sort_order) || 0];
+                
+                if (parent_id !== undefined) {
+                    updateFields.push('parent_id = ?');
+                    updateValues.push(parseInt(parent_id) || 0);
+                }
+                
+                updateValues.push(id);
+                
+                await runQuery(`
+                    UPDATE categories SET ${updateFields.join(', ')}
+                    WHERE id = ?
+                `, updateValues);
+            }
+            
+            await runQuery('COMMIT');
+        } catch (error) {
+            await runQuery('ROLLBACK');
+            throw error;
+        }
+
+        res.json({
+            success: true,
+            message: '排序更新成功',
+            count: orders.length
+        });
+    } catch (error) {
+        console.error('Reorder categories error:', error);
+        res.status(500).json({ error: '排序更新失败' });
     }
 });
 
