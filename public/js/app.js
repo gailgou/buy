@@ -1150,7 +1150,7 @@ function showPage(page) {
     document.getElementById(`${page}-page`).style.display = 'block';
     
     if (page === 'shop') {
-        loadProducts();
+        loadProductsWithPromotions();
     } else if (page === 'orders') {
         loadOrders();
     } else if (page === 'admin') {
@@ -1158,4 +1158,911 @@ function showPage(page) {
     } else if (page === 'cart') {
         loadCart();
     }
+}
+
+let activePromotions = [];
+let currentCarouselIndex = 0;
+let carouselInterval = null;
+let promotionRules = [];
+let selectedProductIds = new Set();
+let allProductsForSelector = [];
+let currentDiscountResult = null;
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('add-promotion-form').addEventListener('submit', handleAddPromotion);
+});
+
+async function loadProductsWithPromotions() {
+    try {
+        const response = await fetch('/api/promotions/products/with-promotions');
+        const products = await response.json();
+        renderProductsWithPromotions(products, 'products-grid');
+        loadActivePromotions();
+    } catch (error) {
+        console.error('Load products error:', error);
+        loadProducts();
+    }
+}
+
+function renderProductsWithPromotions(products, containerId) {
+    const container = document.getElementById(containerId);
+    
+    if (products.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">📦</div>
+                <p>暂无商品</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = products.map(product => {
+        const hasPromotion = product.promotions && product.promotions.length > 0;
+        const promotionBadge = hasPromotion ? 
+            `<span class="promotion-badge">🔥 大促</span>` : '';
+        
+        return `
+        <div class="product-card" onclick="viewProduct(${product.id})">
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 200%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22200%22/><text x=%22100%22 y=%22110%22 text-anchor=%22middle%22 fill=%22%23999%22>暂无图片</text></svg>'}" 
+                 alt="${product.name}" class="product-image">
+            <div class="product-content">
+                <div class="product-name-wrapper">
+                    ${promotionBadge}
+                    <h4 class="product-name">${product.name}</h4>
+                </div>
+                <p class="product-price">¥${product.price.toFixed(2)}</p>
+                <p class="product-stock ${product.stock <= 10 ? 'low' : ''}">
+                    库存: ${product.stock} 件${product.stock <= 10 ? ' (库存紧张)' : ''}
+                </p>
+                ${hasPromotion ? `
+                    <div class="promotion-tag">
+                        🔥 ${product.promotions[0].promotion_name}
+                    </div>
+                ` : ''}
+                <div class="product-actions">
+                    <button class="btn btn-secondary" onclick="event.stopPropagation(); quickAddToCart(${product.id})">加入购物车</button>
+                    <button class="btn btn-primary" onclick="event.stopPropagation(); viewProduct(${product.id})">查看详情</button>
+                </div>
+            </div>
+        </div>
+    `}).join('');
+}
+
+async function loadActivePromotions() {
+    try {
+        const response = await fetch('/api/promotions/active');
+        activePromotions = await response.json();
+        
+        if (activePromotions.length > 0) {
+            renderPromotionSection();
+        } else {
+            document.getElementById('promotion-section').style.display = 'none';
+        }
+    } catch (error) {
+        console.error('Load promotions error:', error);
+        document.getElementById('promotion-section').style.display = 'none';
+    }
+}
+
+function renderPromotionSection() {
+    const section = document.getElementById('promotion-section');
+    const mainPromotion = activePromotions[0];
+    
+    document.getElementById('current-promotion-title').textContent = mainPromotion.name;
+    
+    const allPromotionProducts = [];
+    activePromotions.forEach(promotion => {
+        if (promotion.products) {
+            promotion.products.forEach(product => {
+                product.promotion = promotion;
+                allPromotionProducts.push(product);
+            });
+        }
+    });
+    
+    if (allPromotionProducts.length === 0) {
+        section.style.display = 'none';
+        return;
+    }
+    
+    section.style.display = 'block';
+    
+    const container = document.getElementById('carousel-container');
+    container.innerHTML = allPromotionProducts.map(product => `
+        <div class="carousel-item" onclick="viewProduct(${product.id})">
+            <div class="carousel-item-badge">🔥</div>
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 200 120%22><rect fill=%22%23f0f0f0%22 width=%22200%22 height=%22120%22/></svg>'}" 
+                 alt="${product.name}">
+            <div class="carousel-item-info">
+                <div class="carousel-item-name">${product.name}</div>
+                <div class="carousel-item-price">¥${product.price.toFixed(2)}</div>
+            </div>
+        </div>
+    `).join('');
+    
+    const dotsContainer = document.getElementById('carousel-dots');
+    const totalSlides = Math.ceil(allPromotionProducts.length / 4);
+    dotsContainer.innerHTML = Array(totalSlides).fill(0).map((_, i) => `
+        <span class="carousel-dot ${i === 0 ? 'active' : ''}" onclick="goToSlide(${i})"></span>
+    `).join('');
+    
+    if (carouselInterval) {
+        clearInterval(carouselInterval);
+    }
+    
+    const scrollInterval = mainPromotion.scroll_interval || 3000;
+    carouselInterval = setInterval(() => {
+        nextPromotionSlide();
+    }, scrollInterval);
+    
+    currentCarouselIndex = 0;
+}
+
+function nextPromotionSlide() {
+    const container = document.getElementById('carousel-container');
+    const items = container.querySelectorAll('.carousel-item');
+    const totalItems = items.length;
+    const itemsPerView = 4;
+    const maxIndex = Math.ceil(totalItems / itemsPerView) - 1;
+    
+    currentCarouselIndex = currentCarouselIndex >= maxIndex ? 0 : currentCarouselIndex + 1;
+    updateCarouselPosition();
+}
+
+function prevPromotionSlide() {
+    const container = document.getElementById('carousel-container');
+    const items = container.querySelectorAll('.carousel-item');
+    const totalItems = items.length;
+    const itemsPerView = 4;
+    const maxIndex = Math.ceil(totalItems / itemsPerView) - 1;
+    
+    currentCarouselIndex = currentCarouselIndex <= 0 ? maxIndex : currentCarouselIndex - 1;
+    updateCarouselPosition();
+}
+
+function goToSlide(index) {
+    currentCarouselIndex = index;
+    updateCarouselPosition();
+}
+
+function updateCarouselPosition() {
+    const container = document.getElementById('carousel-container');
+    const itemsPerView = 4;
+    const itemWidth = 215;
+    
+    container.style.transform = `translateX(-${currentCarouselIndex * itemWidth * itemsPerView}px)`;
+    
+    const dots = document.querySelectorAll('.carousel-dot');
+    dots.forEach((dot, i) => {
+        dot.classList.toggle('active', i === currentCarouselIndex);
+    });
+}
+
+function switchAdminTab(tab) {
+    document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+    document.querySelectorAll('.admin-section').forEach(sec => sec.style.display = 'none');
+    
+    event.target.classList.add('active');
+    document.getElementById(`admin-${tab}-section`).style.display = 'block';
+    
+    if (tab === 'promotions') {
+        loadPromotions();
+    }
+}
+
+async function loadPromotions() {
+    try {
+        const response = await fetch('/api/promotions');
+        const promotions = await response.json();
+        renderPromotionsList(promotions);
+    } catch (error) {
+        console.error('Load promotions error:', error);
+        showToast('加载活动列表失败');
+    }
+}
+
+function renderPromotionsList(promotions) {
+    const container = document.getElementById('promotions-list');
+    
+    if (promotions.length === 0) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <div class="icon">🎉</div>
+                <p>暂无大促活动</p>
+            </div>
+        `;
+        return;
+    }
+    
+    container.innerHTML = promotions.map(promotion => {
+        const isActive = promotion.status === 1;
+        
+        return `
+        <div class="promotion-card">
+            <div class="promotion-card-header">
+                <h3 class="promotion-card-title">${promotion.name}</h3>
+                <span class="promotion-card-status ${isActive ? 'active' : 'inactive'}">
+                    ${isActive ? '已启用' : '已禁用'}
+                </span>
+            </div>
+            <div class="promotion-card-info">
+                <span>📅 ${formatDateTime(promotion.start_time)} - ${formatDateTime(promotion.end_time)}</span>
+                <span>📦 ${promotion.products ? promotion.products.length : 0} 件商品</span>
+                <span>📋 ${promotion.rules ? promotion.rules.length : 0} 条规则</span>
+            </div>
+            ${promotion.rules && promotion.rules.length > 0 ? `
+            <div class="promotion-card-rules">
+                <h4>优惠规则</h4>
+                ${promotion.rules.map(rule => `
+                    <div class="rule-item">
+                        <span class="rule-type">${getRuleTypeLabel(rule.rule_type)}</span>
+                        <span>${getRuleDescription(rule)}</span>
+                        ${rule.can_stack ? '<span style="color:#27ae60;font-size:12px;">可叠加</span>' : ''}
+                    </div>
+                `).join('')}
+            </div>
+            ` : ''}
+            <div class="promotion-card-actions">
+                <button class="btn btn-secondary" onclick="editPromotion(${promotion.id})">编辑</button>
+                <button class="btn btn-danger" onclick="deletePromotion(${promotion.id})">删除</button>
+            </div>
+        </div>
+    `}).join('');
+}
+
+function formatDateTime(dt) {
+    if (!dt) return '-';
+    const date = new Date(dt);
+    return date.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+function getRuleTypeLabel(type) {
+    const labels = {
+        'single_discount': '单品折扣',
+        'multi_buy': '多件满减',
+        'full_reduction': '满额减免'
+    };
+    return labels[type] || type;
+}
+
+function getRuleDescription(rule) {
+    if (rule.rule_type === 'single_discount') {
+        if (rule.discount_type === 'percentage') {
+            return `打${rule.discount_value}折`;
+        } else {
+            return `减¥${rule.discount_value}`;
+        }
+    } else if (rule.rule_type === 'multi_buy') {
+        if (rule.discount_type === 'percentage') {
+            return `满${rule.min_quantity}件打${rule.discount_value}折`;
+        } else {
+            return `满${rule.min_quantity}件减¥${rule.discount_value}`;
+        }
+    } else if (rule.rule_type === 'full_reduction') {
+        if (rule.discount_type === 'percentage') {
+            return `满¥${rule.min_amount}打${rule.discount_value}折`;
+        } else {
+            return `满¥${rule.min_amount}减¥${rule.discount_value}`;
+        }
+    }
+    return '';
+}
+
+function clearPromotionForm() {
+    document.getElementById('edit-promotion-id').value = '';
+    document.getElementById('add-promotion-title').textContent = '创建大促活动';
+    document.getElementById('promotion-name').value = '';
+    document.getElementById('promotion-description').value = '';
+    document.getElementById('promotion-start').value = '';
+    document.getElementById('promotion-end').value = '';
+    document.getElementById('promotion-scroll-interval').value = '3000';
+    document.getElementById('promotion-status').value = '1';
+    
+    promotionRules = [];
+    selectedProductIds.clear();
+    renderRulesList();
+    renderSelectedProductsPreview();
+}
+
+function addPromotionRule() {
+    const newRule = {
+        id: Date.now(),
+        rule_type: 'single_discount',
+        discount_type: 'percentage',
+        discount_value: 90,
+        min_quantity: 1,
+        min_amount: 0,
+        priority: 0,
+        can_stack: false
+    };
+    promotionRules.push(newRule);
+    renderRulesList();
+}
+
+function removePromotionRule(id) {
+    promotionRules = promotionRules.filter(r => r.id !== id);
+    renderRulesList();
+}
+
+function updateRuleField(id, field, value) {
+    const rule = promotionRules.find(r => r.id === id);
+    if (rule) {
+        if (field === 'can_stack') {
+            rule[field] = value === 'true';
+        } else if (field === 'discount_value' || field === 'min_quantity' || field === 'min_amount' || field === 'priority') {
+            rule[field] = parseFloat(value);
+        } else {
+            rule[field] = value;
+        }
+    }
+}
+
+function renderRulesList() {
+    const container = document.getElementById('promotion-rules-container');
+    
+    if (promotionRules.length === 0) {
+        container.innerHTML = '<p class="empty-rules-hint">暂无规则，点击下方按钮添加</p>';
+        return;
+    }
+    
+    container.innerHTML = promotionRules.map((rule, index) => `
+        <div class="rule-form">
+            <div class="rule-form-header">
+                <span class="rule-form-title">规则 ${index + 1}</span>
+                <button type="button" class="remove-rule-btn" onclick="removePromotionRule(${rule.id})">&times;</button>
+            </div>
+            <div class="rule-form-row">
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">规则类型</label>
+                    <select onchange="updateRuleField(${rule.id}, 'rule_type', this.value)" style="padding:8px;font-size:13px;">
+                        <option value="single_discount" ${rule.rule_type === 'single_discount' ? 'selected' : ''}>单品折扣</option>
+                        <option value="multi_buy" ${rule.rule_type === 'multi_buy' ? 'selected' : ''}>多件满减</option>
+                        <option value="full_reduction" ${rule.rule_type === 'full_reduction' ? 'selected' : ''}>满额减免</option>
+                    </select>
+                </div>
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">折扣类型</label>
+                    <select onchange="updateRuleField(${rule.id}, 'discount_type', this.value)" style="padding:8px;font-size:13px;">
+                        <option value="percentage" ${rule.discount_type === 'percentage' ? 'selected' : ''}>百分比折扣</option>
+                        <option value="fixed" ${rule.discount_type === 'fixed' ? 'selected' : ''}>固定金额</option>
+                    </select>
+                </div>
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">${rule.discount_type === 'percentage' ? '折扣值(如90=9折)' : '减免金额'}</label>
+                    <input type="number" value="${rule.discount_value}" onchange="updateRuleField(${rule.id}, 'discount_value', this.value)" style="padding:8px;font-size:13px;">
+                </div>
+            </div>
+            ${rule.rule_type === 'multi_buy' ? `
+            <div class="rule-form-row" style="margin-top:8px;">
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">最低购买数量</label>
+                    <input type="number" min="1" value="${rule.min_quantity}" onchange="updateRuleField(${rule.id}, 'min_quantity', this.value)" style="padding:8px;font-size:13px;">
+                </div>
+            </div>
+            ` : ''}
+            ${rule.rule_type === 'full_reduction' ? `
+            <div class="rule-form-row" style="margin-top:8px;">
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">最低消费金额</label>
+                    <input type="number" min="0" step="0.01" value="${rule.min_amount}" onchange="updateRuleField(${rule.id}, 'min_amount', this.value)" style="padding:8px;font-size:13px;">
+                </div>
+            </div>
+            ` : ''}
+            <div class="rule-form-row" style="margin-top:8px;">
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">优先级(越大越优先)</label>
+                    <input type="number" value="${rule.priority}" onchange="updateRuleField(${rule.id}, 'priority', this.value)" style="padding:8px;font-size:13px;">
+                </div>
+                <div class="form-group" style="margin:0;padding:0;">
+                    <label style="font-size:12px;">是否可叠加</label>
+                    <select onchange="updateRuleField(${rule.id}, 'can_stack', this.value)" style="padding:8px;font-size:13px;">
+                        <option value="false" ${!rule.can_stack ? 'selected' : ''}>否</option>
+                        <option value="true" ${rule.can_stack ? 'selected' : ''}>是</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function toggleProductSelector() {
+    const selector = document.getElementById('product-selector');
+    
+    if (selector.style.display === 'none') {
+        selector.style.display = 'flex';
+        await loadAllProductsForSelector();
+    } else {
+        selector.style.display = 'none';
+    }
+}
+
+async function loadAllProductsForSelector() {
+    try {
+        const response = await fetch('/api/products');
+        allProductsForSelector = await response.json();
+        renderProductSelectorList(allProductsForSelector);
+    } catch (error) {
+        console.error('Load products error:', error);
+    }
+}
+
+function searchProductsForPromotion() {
+    const query = document.getElementById('product-search').value.toLowerCase();
+    const filtered = allProductsForSelector.filter(p => 
+        p.name.toLowerCase().includes(query)
+    );
+    renderProductSelectorList(filtered);
+}
+
+function renderProductSelectorList(products) {
+    const container = document.getElementById('product-selector-list');
+    
+    container.innerHTML = products.map(product => `
+        <div class="product-selector-item" onclick="toggleProductSelection(${product.id})">
+            <label class="checkbox-label">
+                <input type="checkbox" ${selectedProductIds.has(product.id) ? 'checked' : ''}>
+            </label>
+            <img src="${product.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 50 50%22><rect fill=%22%23f0f0f0%22 width=%2250%22 height=%2250%22/></svg>'}" 
+                 alt="${product.name}">
+            <div class="product-selector-item-info">
+                <div class="product-selector-item-name">${product.name}</div>
+                <div class="product-selector-item-price">¥${product.price.toFixed(2)}</div>
+            </div>
+        </div>
+    `).join('');
+    
+    updateSelectedProductsCount();
+}
+
+function toggleProductSelection(productId) {
+    if (selectedProductIds.has(productId)) {
+        selectedProductIds.delete(productId);
+    } else {
+        selectedProductIds.add(productId);
+    }
+    renderProductSelectorList(allProductsForSelector);
+}
+
+function toggleSelectAllProducts() {
+    const selectAll = document.getElementById('select-all-products').checked;
+    
+    if (selectAll) {
+        allProductsForSelector.forEach(p => selectedProductIds.add(p.id));
+    } else {
+        selectedProductIds.clear();
+    }
+    
+    renderProductSelectorList(allProductsForSelector);
+}
+
+function updateSelectedProductsCount() {
+    document.getElementById('selected-products-count').textContent = `已选: ${selectedProductIds.size}`;
+}
+
+function confirmProductSelection() {
+    document.getElementById('product-selector').style.display = 'none';
+    renderSelectedProductsPreview();
+}
+
+function renderSelectedProductsPreview() {
+    const container = document.getElementById('selected-products-preview');
+    
+    if (selectedProductIds.size === 0) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    const selectedProducts = allProductsForSelector.filter(p => selectedProductIds.has(p.id));
+    
+    container.innerHTML = selectedProducts.map(product => `
+        <span class="selected-product-tag">
+            ${product.name}
+            <button type="button" onclick="removeSelectedProduct(${product.id})">&times;</button>
+        </span>
+    `).join('');
+}
+
+function removeSelectedProduct(productId) {
+    selectedProductIds.delete(productId);
+    renderSelectedProductsPreview();
+}
+
+async function handleAddPromotion(e) {
+    e.preventDefault();
+    
+    const editId = document.getElementById('edit-promotion-id').value;
+    const name = document.getElementById('promotion-name').value;
+    const description = document.getElementById('promotion-description').value;
+    const start_time = document.getElementById('promotion-start').value;
+    const end_time = document.getElementById('promotion-end').value;
+    const scroll_interval = parseInt(document.getElementById('promotion-scroll-interval').value) || 3000;
+    const status = parseInt(document.getElementById('promotion-status').value);
+    
+    if (!name || !start_time || !end_time) {
+        showError('promotion-error', '活动名称和时间是必填项');
+        return;
+    }
+    
+    const rulesToSave = promotionRules.map(r => ({
+        rule_type: r.rule_type,
+        discount_type: r.discount_type,
+        discount_value: r.discount_value,
+        min_quantity: r.min_quantity,
+        min_amount: r.min_amount,
+        priority: r.priority,
+        can_stack: r.can_stack
+    }));
+    
+    const data = {
+        name,
+        description,
+        start_time: new Date(start_time).toISOString(),
+        end_time: new Date(end_time).toISOString(),
+        scroll_interval,
+        status,
+        rules: rulesToSave,
+        product_ids: Array.from(selectedProductIds)
+    };
+    
+    try {
+        const url = editId ? `/api/promotions/${editId}` : '/api/promotions';
+        const method = editId ? 'PUT' : 'POST';
+        
+        const response = await fetch(url, {
+            method: method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data)
+        });
+        
+        const result = await response.json();
+        
+        if (response.ok) {
+            hideModal('add-promotion');
+            clearPromotionForm();
+            loadPromotions();
+            showToast(editId ? '活动更新成功！' : '活动创建成功！');
+        } else {
+            showError('promotion-error', result.error);
+        }
+    } catch (error) {
+        showError('promotion-error', '操作失败，请重试');
+    }
+}
+
+async function editPromotion(promotionId) {
+    try {
+        const response = await fetch(`/api/promotions/${promotionId}`);
+        const promotion = await response.json();
+        
+        document.getElementById('edit-promotion-id').value = promotion.id;
+        document.getElementById('add-promotion-title').textContent = '编辑大促活动';
+        document.getElementById('promotion-name').value = promotion.name;
+        document.getElementById('promotion-description').value = promotion.description || '';
+        
+        if (promotion.start_time) {
+            const startDate = new Date(promotion.start_time);
+            document.getElementById('promotion-start').value = startDate.toISOString().slice(0, 16);
+        }
+        if (promotion.end_time) {
+            const endDate = new Date(promotion.end_time);
+            document.getElementById('promotion-end').value = endDate.toISOString().slice(0, 16);
+        }
+        
+        document.getElementById('promotion-scroll-interval').value = promotion.scroll_interval || 3000;
+        document.getElementById('promotion-status').value = promotion.status;
+        
+        promotionRules = promotion.rules ? promotion.rules.map((r, i) => ({
+            ...r,
+            id: Date.now() + i
+        })) : [];
+        
+        selectedProductIds = new Set(promotion.products ? promotion.products.map(p => p.id) : []);
+        
+        await loadAllProductsForSelector();
+        renderRulesList();
+        renderSelectedProductsPreview();
+        
+        showModal('add-promotion');
+    } catch (error) {
+        console.error('Edit promotion error:', error);
+        showToast('加载活动信息失败');
+    }
+}
+
+async function deletePromotion(promotionId) {
+    if (!confirm('确定要删除这个活动吗？')) return;
+    
+    try {
+        const response = await fetch(`/api/promotions/${promotionId}`, {
+            method: 'DELETE'
+        });
+        
+        if (response.ok) {
+            loadPromotions();
+            showToast('活动已删除');
+        } else {
+            const data = await response.json();
+            showToast(data.error || '删除失败');
+        }
+    } catch (error) {
+        showToast('删除失败，请重试');
+    }
+}
+
+async function calculateCartDiscount() {
+    const inStockItems = cartData.inStock || [];
+    const selectedInStock = inStockItems.filter(item => selectedInStockItems.has(item.id));
+    
+    if (selectedInStock.length === 0) {
+        return null;
+    }
+    
+    const itemsToCalculate = selectedInStock.map(item => ({
+        product_id: item.product_id,
+        quantity: item.quantity,
+        price: item.price
+    }));
+    
+    try {
+        const response = await fetch('/api/promotions/calculate-discount', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ items: itemsToCalculate })
+        });
+        
+        if (response.ok) {
+            currentDiscountResult = await response.json();
+            return currentDiscountResult;
+        }
+    } catch (error) {
+        console.error('Calculate discount error:', error);
+    }
+    
+    return null;
+}
+
+function getDiscountInfoForProduct(productId, discountResult) {
+    if (!discountResult || !discountResult.details) return null;
+    return discountResult.details.find(d => d.product_id === productId);
+}
+
+async function renderCartWithDiscounts() {
+    const discountResult = await calculateCartDiscount();
+    
+    const instockContainer = document.getElementById('instock-items');
+    const outstockContainer = document.getElementById('outstock-items');
+    const cartEmpty = document.getElementById('cart-empty');
+    const cartFooter = document.getElementById('cart-footer');
+
+    const instockCount = cartData.inStock ? cartData.inStock.length : 0;
+    const outstockCount = cartData.outOfStock ? cartData.outOfStock.length : 0;
+
+    document.getElementById('instock-count').textContent = instockCount;
+    document.getElementById('outstock-count').textContent = outstockCount;
+
+    if (instockCount === 0 && outstockCount === 0) {
+        cartEmpty.style.display = 'block';
+        cartFooter.style.display = 'none';
+        instockContainer.innerHTML = '';
+        outstockContainer.innerHTML = '';
+        return;
+    }
+
+    cartEmpty.style.display = 'none';
+    cartFooter.style.display = 'flex';
+
+    if (instockCount > 0) {
+        instockContainer.innerHTML = cartData.inStock.map(item => {
+            const discountInfo = getDiscountInfoForProduct(item.product_id, discountResult);
+            const hasPromotion = discountInfo && discountInfo.applied_rules.length > 0;
+            
+            return `
+            <div class="cart-item" data-id="${item.id}" data-type="instock">
+                <label class="checkbox-label cart-item-checkbox">
+                    <input type="checkbox" class="cart-item-select" data-id="${item.id}" onchange="toggleCartItemSelection(${item.id}, 'instock')" ${selectedInStockItems.has(item.id) ? 'checked' : ''}>
+                </label>
+                <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${item.name}" class="cart-item-image">
+                <div class="cart-item-info">
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
+                    ${hasPromotion ? `
+                        <div class="cart-item-promotions">
+                            ${discountInfo.applied_rules.map(rule => `
+                                <span class="cart-promotion-tag">🔥 ${rule.promotion_name || '优惠'} -¥${rule.discount_amount.toFixed(2)}</span>
+                            `).join('')}
+                        </div>
+                    ` : ''}
+                    <div class="cart-item-quantity">
+                        <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity - 1}, ${item.stock})">-</button>
+                        <input type="number" class="qty-input" value="${item.quantity}" min="1" max="${item.stock}" 
+                               onchange="updateCartQuantity(${item.id}, parseInt(this.value), ${item.stock})">
+                        <button class="qty-btn" onclick="updateCartQuantity(${item.id}, ${item.quantity + 1}, ${item.stock})">+</button>
+                    </div>
+                </div>
+                <div class="cart-item-actions">
+                    <p class="cart-item-subtotal">
+                        ${hasPromotion && discountInfo ? `
+                            <span style="text-decoration:line-through;color:#999;font-size:14px;">¥${(item.price * item.quantity).toFixed(2)}</span>
+                            <span style="color:#e74c3c;">¥${discountInfo.final_total.toFixed(2)}</span>
+                        ` : `
+                            ¥${(item.price * item.quantity).toFixed(2)}
+                        `}
+                    </p>
+                    <button class="btn btn-danger btn-small" onclick="removeFromCart(${item.id}, 'instock')">删除</button>
+                </div>
+            </div>
+        `}).join('');
+    } else {
+        instockContainer.innerHTML = '<p class="empty-cart-notice">暂无有货商品</p>';
+    }
+
+    if (outstockCount > 0) {
+        outstockContainer.innerHTML = cartData.outOfStock.map(item => `
+            <div class="cart-item out-of-stock" data-id="${item.id}" data-type="outstock">
+                <label class="checkbox-label cart-item-checkbox">
+                    <input type="checkbox" class="cart-item-select" data-id="${item.id}" onchange="toggleCartItemSelection(${item.id}, 'outstock')" ${selectedOutOfStockItems.has(item.id) ? 'checked' : ''}>
+                </label>
+                <div class="out-of-stock-badge">无货</div>
+                <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" 
+                     alt="${item.name}" class="cart-item-image">
+                <div class="cart-item-info">
+                    <h4 class="cart-item-name" onclick="viewProduct(${item.product_id})">${item.name}</h4>
+                    <p class="cart-item-price">¥${item.price.toFixed(2)}</p>
+                    <p class="out-of-stock-text">商品已无货，请删除或等待补货</p>
+                </div>
+                <div class="cart-item-actions">
+                    <button class="btn btn-danger btn-small" onclick="removeFromCart(${item.id}, 'outstock')">删除</button>
+                </div>
+            </div>
+        `).join('');
+    } else {
+        outstockContainer.innerHTML = '<p class="empty-cart-notice">暂无无货商品</p>';
+    }
+
+    updateCartSelectionSummary();
+}
+
+async function checkoutCart() {
+    if (!currentUser) {
+        showToast('请先登录');
+        showModal('login');
+        return;
+    }
+
+    if (selectedInStockItems.size === 0) {
+        showToast('请先选择要结算的商品');
+        return;
+    }
+
+    const inStockItems = cartData.inStock || [];
+    const selectedInStock = inStockItems.filter(item => selectedInStockItems.has(item.id));
+    
+    if (selectedInStock.length === 0) {
+        showToast('请选择有货的商品进行结算');
+        return;
+    }
+
+    const discountResult = await calculateCartDiscount();
+    
+    let totalPrice = 0;
+    let finalPrice = 0;
+    const itemIds = [];
+    const details = [];
+
+    selectedInStock.forEach(item => {
+        const itemTotal = item.price * item.quantity;
+        totalPrice += itemTotal;
+        itemIds.push(item.id);
+        
+        const discountInfo = getDiscountInfoForProduct(item.product_id, discountResult);
+        const itemFinal = discountInfo ? discountInfo.final_total : itemTotal;
+        finalPrice += itemFinal;
+        
+        details.push({
+            name: item.name,
+            image: item.image,
+            price: item.price,
+            quantity: item.quantity,
+            total: itemTotal,
+            final_total: itemFinal,
+            discount_info: discountInfo
+        });
+    });
+
+    pendingCartCheckout = { itemIds, totalPrice, finalPrice, details, discountResult };
+
+    document.getElementById('cart-checkout-items').innerHTML = details.map(item => `
+        <div class="checkout-item">
+            <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" alt="${item.name}">
+            <div class="checkout-info">
+                <h4>${item.name}</h4>
+                <p>单价: ¥${item.price.toFixed(2)}</p>
+                <p>数量: ${item.quantity} 件</p>
+                ${item.discount_info && item.discount_info.applied_rules.length > 0 ? `
+                    <div class="discount-detail">
+                        ${item.discount_info.applied_rules.map(rule => `
+                            <div class="discount-detail-item">
+                                <span>🔥 ${rule.promotion_name || '优惠'}</span>
+                                <span>-¥${rule.discount_amount.toFixed(2)}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : ''}
+                <p style="font-weight: 600; color: #e74c3c;">
+                    ${item.final_total < item.total ? `
+                        <span style="text-decoration:line-through;color:#999;font-size:13px;">¥${item.total.toFixed(2)}</span>
+                        小计: ¥${item.final_total.toFixed(2)}
+                    ` : `
+                        小计: ¥${item.total.toFixed(2)}
+                    `}
+                </p>
+            </div>
+        </div>
+    `).join('');
+
+    const hasDiscount = discountResult && discountResult.discount_total > 0;
+    
+    const checkoutSummary = document.querySelector('#cart-checkout-modal .checkout-summary');
+    if (hasDiscount) {
+        checkoutSummary.innerHTML = `
+            <div class="discount-summary">
+                <div class="discount-summary-row">
+                    <span>商品原价</span>
+                    <span>¥${totalPrice.toFixed(2)}</span>
+                </div>
+                <div class="discount-summary-row">
+                    <span>优惠减免</span>
+                    <span>-¥${discountResult.discount_total.toFixed(2)}</span>
+                </div>
+                <div class="discount-summary-row">
+                    <span>实付金额</span>
+                    <span>¥${finalPrice.toFixed(2)}</span>
+                </div>
+            </div>
+            <div class="summary-row">
+                <span>当前余额</span>
+                <span>¥${currentUser.balance.toFixed(2)}</span>
+            </div>
+        `;
+    } else {
+        checkoutSummary.innerHTML = `
+            <div class="summary-row total-row">
+                <span>商品总价</span>
+                <span>¥${totalPrice.toFixed(2)}</span>
+            </div>
+            <div class="summary-row">
+                <span>当前余额</span>
+                <span>¥${currentUser.balance.toFixed(2)}</span>
+            </div>
+        `;
+    }
+
+    const balanceRow = document.getElementById('cart-balance-row');
+    const payBtn = document.getElementById('cart-pay-btn');
+    const rechargeBtn = document.getElementById('cart-recharge-btn');
+
+    if (currentUser.balance >= finalPrice) {
+        balanceRow.style.display = 'none';
+        payBtn.style.display = 'inline-block';
+        rechargeBtn.style.display = 'none';
+    } else {
+        const diff = finalPrice - currentUser.balance;
+        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
+        balanceRow.style.display = 'flex';
+        payBtn.style.display = 'none';
+        rechargeBtn.style.display = 'inline-block';
+    }
+
+    showModal('cart-checkout');
+}
+
+function renderCart() {
+    renderCartWithDiscounts();
 }
