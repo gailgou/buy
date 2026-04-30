@@ -9,7 +9,7 @@ let currentCartTab = 'inStock';
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
-    loadProducts();
+    loadProductsWithPromotions();
     loadCart();
     setupEventListeners();
 });
@@ -62,7 +62,7 @@ function showPage(page) {
     document.getElementById(`${page}-page`).style.display = 'block';
     
     if (page === 'shop') {
-        loadProducts();
+        loadProductsWithPromotions();
     } else if (page === 'orders') {
         loadOrders();
     } else if (page === 'admin') {
@@ -986,79 +986,6 @@ async function mergeCartAfterLogin() {
     }
 }
 
-async function checkoutCart() {
-    if (!currentUser) {
-        showToast('请先登录');
-        showModal('login');
-        return;
-    }
-
-    if (selectedInStockItems.size === 0) {
-        showToast('请先选择要结算的商品');
-        return;
-    }
-
-    const inStockItems = cartData.inStock || [];
-    const selectedInStock = inStockItems.filter(item => selectedInStockItems.has(item.id));
-    
-    if (selectedInStock.length === 0) {
-        showToast('请选择有货的商品进行结算');
-        return;
-    }
-
-    let totalPrice = 0;
-    const itemIds = [];
-    const details = [];
-
-    selectedInStock.forEach(item => {
-        const itemTotal = item.price * item.quantity;
-        totalPrice += itemTotal;
-        itemIds.push(item.id);
-        details.push({
-            name: item.name,
-            image: item.image,
-            price: item.price,
-            quantity: item.quantity,
-            total: itemTotal
-        });
-    });
-
-    pendingCartCheckout = { itemIds, totalPrice, details };
-
-    document.getElementById('cart-checkout-items').innerHTML = details.map(item => `
-        <div class="checkout-item">
-            <img src="${item.image || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 80 80%22><rect fill=%22%23f0f0f0%22 width=%2280%22 height=%2280%22/></svg>'}" alt="${item.name}">
-            <div class="checkout-info">
-                <h4>${item.name}</h4>
-                <p>单价: ¥${item.price.toFixed(2)}</p>
-                <p>数量: ${item.quantity} 件</p>
-                <p style="font-weight: 600; color: #e74c3c;">小计: ¥${item.total.toFixed(2)}</p>
-            </div>
-        </div>
-    `).join('');
-
-    document.getElementById('cart-checkout-total').textContent = totalPrice.toFixed(2);
-    document.getElementById('cart-checkout-balance').textContent = currentUser.balance.toFixed(2);
-
-    const balanceRow = document.getElementById('cart-balance-row');
-    const payBtn = document.getElementById('cart-pay-btn');
-    const rechargeBtn = document.getElementById('cart-recharge-btn');
-
-    if (currentUser.balance >= totalPrice) {
-        balanceRow.style.display = 'none';
-        payBtn.style.display = 'inline-block';
-        rechargeBtn.style.display = 'none';
-    } else {
-        const diff = totalPrice - currentUser.balance;
-        document.getElementById('cart-checkout-diff').textContent = diff.toFixed(2);
-        balanceRow.style.display = 'flex';
-        payBtn.style.display = 'none';
-        rechargeBtn.style.display = 'inline-block';
-    }
-
-    showModal('cart-checkout');
-}
-
 async function payCartCheckout() {
     if (!pendingCartCheckout.itemIds || pendingCartCheckout.itemIds.length === 0) {
         showToast('结算数据异常');
@@ -1177,11 +1104,18 @@ async function loadProductsWithPromotions() {
         const response = await fetch('/api/promotions/products/with-promotions');
         const products = await response.json();
         renderProductsWithPromotions(products, 'products-grid');
-        loadActivePromotions();
     } catch (error) {
         console.error('Load products error:', error);
-        loadProducts();
+        try {
+            const response = await fetch('/api/products');
+            const products = await response.json();
+            renderProducts(products, 'products-grid', false);
+        } catch (e) {
+            console.error('Load products fallback error:', e);
+        }
     }
+    
+    loadActivePromotions();
 }
 
 function renderProductsWithPromotions(products, containerId) {
