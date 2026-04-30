@@ -1250,7 +1250,6 @@ function renderPromotionSection() {
     const mainPromotion = activePromotions[0];
     
     document.getElementById('current-promotion-title').textContent = mainPromotion.name;
-    updateCountdown(mainPromotion.end_time);
     
     const allPromotionProducts = [];
     activePromotions.forEach(promotion => {
@@ -1298,30 +1297,6 @@ function renderPromotionSection() {
     }, scrollInterval);
     
     currentCarouselIndex = 0;
-}
-
-function updateCountdown(endTime) {
-    const countdownEl = document.getElementById('promotion-countdown');
-    
-    function update() {
-        const now = new Date().getTime();
-        const end = new Date(endTime).getTime();
-        const diff = end - now;
-        
-        if (diff <= 0) {
-            countdownEl.textContent = '活动已结束';
-            return;
-        }
-        
-        const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-        const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-        const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-        
-        countdownEl.textContent = `距结束 ${hours}时${minutes}分${seconds}秒`;
-    }
-    
-    update();
-    setInterval(update, 1000);
 }
 
 function nextPromotionSlide() {

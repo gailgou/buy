@@ -644,28 +644,133 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             });
         }
 
-        let totalPrice = 0;
+        const productIds = cartItems.map(item => item.product_id);
+        const placeholders = productIds.map(() => '?').join(',');
+        
+        const promotionProducts = await allQuery(`
+            SELECT pp.product_id, 
+                   pr.id as promotion_id, pr.name as promotion_name,
+                   r.id as rule_id, r.rule_type, r.discount_type, r.discount_value, 
+                   r.min_quantity, r.min_amount, r.priority, r.can_stack
+            FROM promotion_products pp
+            JOIN promotions pr ON pp.promotion_id = pr.id
+            JOIN promotion_rules r ON pr.id = r.promotion_id
+            WHERE pp.product_id IN (${placeholders})
+            AND pr.status = 1
+            AND pr.start_time <= datetime('now')
+            AND pr.end_time >= datetime('now')
+            ORDER BY r.priority DESC
+        `, productIds);
+
+        function calculateItemDiscount(item, rules) {
+            const itemRules = rules.filter(r => r.product_id === item.product_id);
+            
+            const originalTotal = item.price * item.quantity;
+            let discountAmount = 0;
+            let finalTotal = originalTotal;
+            const appliedRules = [];
+
+            if (itemRules.length > 0) {
+                const sortedRules = itemRules.sort((a, b) => b.priority - a.priority);
+                
+                let remainingAmount = originalTotal;
+                let remainingQuantity = item.quantity;
+                
+                for (const rule of sortedRules) {
+                    let canApply = false;
+                    let ruleDiscount = 0;
+                    
+                    if (rule.rule_type === 'single_discount') {
+                        if (remainingQuantity >= rule.min_quantity) {
+                            canApply = true;
+                            if (rule.discount_type === 'percentage') {
+                                ruleDiscount = remainingAmount * (1 - rule.discount_value / 100);
+                            } else {
+                                ruleDiscount = Math.min(rule.discount_value, remainingAmount);
+                            }
+                        }
+                    } else if (rule.rule_type === 'multi_buy') {
+                        if (remainingQuantity >= rule.min_quantity) {
+                            canApply = true;
+                            if (rule.discount_type === 'percentage') {
+                                ruleDiscount = remainingAmount * (1 - rule.discount_value / 100);
+                            } else {
+                                ruleDiscount = Math.min(rule.discount_value, remainingAmount);
+                            }
+                        }
+                    } else if (rule.rule_type === 'full_reduction') {
+                        if (remainingAmount >= rule.min_amount) {
+                            canApply = true;
+                            if (rule.discount_type === 'percentage') {
+                                ruleDiscount = remainingAmount * (1 - rule.discount_value / 100);
+                            } else {
+                                ruleDiscount = Math.min(rule.discount_value, remainingAmount);
+                            }
+                        }
+                    }
+
+                    if (canApply && ruleDiscount > 0) {
+                        appliedRules.push({
+                            promotion_id: rule.promotion_id,
+                            promotion_name: rule.promotion_name,
+                            rule_type: rule.rule_type,
+                            discount_type: rule.discount_type,
+                            discount_value: rule.discount_value,
+                            discount_amount: ruleDiscount
+                        });
+                        
+                        discountAmount += ruleDiscount;
+                        finalTotal -= ruleDiscount;
+                        
+                        if (!rule.can_stack) {
+                            break;
+                        }
+                        
+                        remainingAmount = finalTotal;
+                    }
+                }
+            }
+
+            return {
+                original_total: originalTotal,
+                discount_amount: discountAmount,
+                final_total: finalTotal,
+                applied_rules: appliedRules
+            };
+        }
+
+        let originalTotal = 0;
+        let discountTotal = 0;
+        let finalTotal = 0;
         const orderDetails = [];
 
         for (const item of cartItems) {
-            const itemTotal = item.price * item.quantity;
-            totalPrice += itemTotal;
+            const discountInfo = calculateItemDiscount(item, promotionProducts);
+            originalTotal += discountInfo.original_total;
+            discountTotal += discountInfo.discount_amount;
+            finalTotal += discountInfo.final_total;
+            
             orderDetails.push({
                 product_id: item.product_id,
                 product_name: item.name,
                 product_image: item.image,
                 product_price: item.price,
                 quantity: item.quantity,
-                total_price: itemTotal
+                original_total: discountInfo.original_total,
+                discount_amount: discountInfo.discount_amount,
+                final_total: discountInfo.final_total,
+                applied_rules: discountInfo.applied_rules
             });
         }
 
         const user = await getQuery('SELECT * FROM users WHERE id = ?', [req.session.userId]);
-        if (user.balance < totalPrice) {
+        if (user.balance < finalTotal) {
             return res.status(400).json({ 
                 error: '余额不足',
-                required: totalPrice,
-                current: user.balance
+                required: finalTotal,
+                current: user.balance,
+                original_total: originalTotal,
+                discount_total: discountTotal
             });
         }
 
@@ -674,17 +779,19 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
         try {
             const orderIds = [];
             for (const item of cartItems) {
-                const itemTotal = item.price * item.quantity;
+                const discountInfo = calculateItemDiscount(item, promotionProducts);
+                const itemFinalPrice = discountInfo.final_total;
+                
                 const result = await runQuery(`
                     INSERT INTO orders (user_id, product_id, quantity, total_price, status)
                     VALUES (?, ?, ?, ?, 'paid')
-                `, [req.session.userId, item.product_id, item.quantity, itemTotal]);
+                `, [req.session.userId, item.product_id, item.quantity, itemFinalPrice]);
                 orderIds.push(result.lastID);
 
                 await runQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [item.quantity, item.product_id]);
             }
 
-            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [totalPrice, req.session.userId]);
+            await runQuery('UPDATE users SET balance = balance - ? WHERE id = ?', [finalTotal, req.session.userId]);
 
             const placeholders = item_ids.map(() => '?').join(',');
             await runQuery(`DELETE FROM cart WHERE id IN (${placeholders}) AND user_id = ?`, [...item_ids, req.session.userId]);
@@ -695,7 +802,9 @@ app.post('/api/cart/checkout', isAuthenticated, async (req, res) => {
             res.json({ 
                 success: true, 
                 order_ids: orderIds,
-                total_price: totalPrice,
+                original_total: originalTotal,
+                discount_total: discountTotal,
+                final_total: finalTotal,
                 new_balance: updatedUser.balance,
                 details: orderDetails
             });
@@ -993,8 +1102,6 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
     }
 
     try {
-        const now = new Date().toISOString();
-        
         const result = {
             original_total: 0,
             discount_total: 0,
@@ -1006,7 +1113,10 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
         const placeholders = productIds.map(() => '?').join(',');
         
         const promotionProducts = await allQuery(`
-            SELECT pp.product_id, pr.*, r.*
+            SELECT pp.product_id, 
+                   pr.id as promotion_id, pr.name as promotion_name, pr.start_time, pr.end_time,
+                   r.id as rule_id, r.rule_type, r.discount_type, r.discount_value, 
+                   r.min_quantity, r.min_amount, r.priority, r.can_stack
             FROM promotion_products pp
             JOIN promotions pr ON pp.promotion_id = pr.id
             JOIN promotion_rules r ON pr.id = r.promotion_id
@@ -1044,7 +1154,7 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
                         if (remainingQuantity >= rule.min_quantity) {
                             canApply = true;
                             if (rule.discount_type === 'percentage') {
-                                discountAmount = remainingAmount * (rule.discount_value / 100);
+                                discountAmount = remainingAmount * (1 - rule.discount_value / 100);
                             } else {
                                 discountAmount = Math.min(rule.discount_value, remainingAmount);
                             }
@@ -1053,7 +1163,7 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
                         if (remainingQuantity >= rule.min_quantity) {
                             canApply = true;
                             if (rule.discount_type === 'percentage') {
-                                discountAmount = remainingAmount * (rule.discount_value / 100);
+                                discountAmount = remainingAmount * (1 - rule.discount_value / 100);
                             } else {
                                 discountAmount = Math.min(rule.discount_value, remainingAmount);
                             }
@@ -1062,7 +1172,7 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
                         if (remainingAmount >= rule.min_amount) {
                             canApply = true;
                             if (rule.discount_type === 'percentage') {
-                                discountAmount = remainingAmount * (rule.discount_value / 100);
+                                discountAmount = remainingAmount * (1 - rule.discount_value / 100);
                             } else {
                                 discountAmount = Math.min(rule.discount_value, remainingAmount);
                             }
@@ -1072,7 +1182,7 @@ app.post('/api/promotions/calculate-discount', async (req, res) => {
                     if (canApply && discountAmount > 0) {
                         itemResult.applied_rules.push({
                             promotion_id: rule.promotion_id,
-                            promotion_name: rule.name,
+                            promotion_name: rule.promotion_name,
                             rule_type: rule.rule_type,
                             discount_type: rule.discount_type,
                             discount_value: rule.discount_value,
