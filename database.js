@@ -85,6 +85,48 @@ async function initDatabase() {
     )
   `);
 
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS promotions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      description TEXT,
+      start_time DATETIME NOT NULL,
+      end_time DATETIME NOT NULL,
+      status INTEGER DEFAULT 1,
+      scroll_interval INTEGER DEFAULT 3000,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS promotion_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      promotion_id INTEGER NOT NULL,
+      rule_type TEXT NOT NULL,
+      discount_type TEXT NOT NULL,
+      discount_value REAL NOT NULL,
+      min_quantity INTEGER DEFAULT 1,
+      min_amount REAL DEFAULT 0,
+      priority INTEGER DEFAULT 0,
+      can_stack INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (promotion_id) REFERENCES promotions(id)
+    )
+  `);
+
+  await runQuery(`
+    CREATE TABLE IF NOT EXISTS promotion_products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      promotion_id INTEGER NOT NULL,
+      product_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (promotion_id) REFERENCES promotions(id),
+      FOREIGN KEY (product_id) REFERENCES products(id),
+      UNIQUE(promotion_id, product_id)
+    )
+  `);
+
   const adminCheck = await getQuery('SELECT * FROM users WHERE username = ?', ['admin']);
   if (!adminCheck) {
     const hashedPassword = bcrypt.hashSync('admin123', 10);
